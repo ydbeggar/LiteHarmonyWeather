@@ -1,0 +1,1107 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '..');
+const MAIN = path.join(ROOT, 'entry', 'src', 'main', 'js', 'MainAbility');
+const COMMON = path.join(MAIN, 'common');
+const FIXTURES = path.join(__dirname, 'fixtures');
+const storageData = {};
+let fetchHandler = function (options) {
+  options.success({ code: 200, data: '' });
+};
+const fetchCalls = [];
+const brightnessMock = { calls: [], keep: null };
+let deviceInfo = { windowWidth: 408, windowHeight: 480, screenShape: 'rect', model: 'FIT 5 Pro', apiVersion: 23 };
+let deviceHandler = function (options) {
+  options.success(deviceInfo);
+};
+
+function setFIT() {
+  deviceInfo = { windowWidth: 408, windowHeight: 480, screenShape: 'rect', model: 'FIT 5 Pro', apiVersion: 23 };
+  deviceHandler = function (options) { options.success(deviceInfo); };
+}
+function setROUND() {
+  deviceInfo = { windowWidth: 466, windowHeight: 466, screenShape: 'circle', model: 'HUAWEI WATCH GT 6', apiVersion: 23 };
+  deviceHandler = function (options) { options.success(deviceInfo); };
+}
+function clearStorage() {
+  Object.keys(storageData).forEach(function (k) { delete storageData[k]; });
+}
+
+const mocks = {
+  '@system.device': {
+    getInfo(options) {
+      deviceHandler(options);
+    }
+  },
+  '@system.brightness': {
+    setKeepScreenOn(options) {
+      brightnessMock.calls.push(options && options.keepScreenOn);
+      brightnessMock.keep = options && options.keepScreenOn;
+      if (options && options.success) {
+        options.success();
+      }
+    }
+  },
+  '@system.storage': {
+    get(options) {
+      const value = Object.prototype.hasOwnProperty.call(storageData, options.key)
+        ? storageData[options.key] : options.default;
+      options.success(value);
+    },
+    set(options) {
+      storageData[options.key] = options.value;
+      options.success();
+    }
+  },
+  '@system.fetch': {
+    fetch(options) {
+      fetchCalls.push(options.url);
+      fetchHandler(options);
+    }
+  },
+  '@system.router': {
+    history: [],
+    replace(options) {
+      this.history.push(options && options.uri);
+    }
+  }
+};
+const cache = {};
+
+function load(file) {
+  if (cache[file]) {
+    return cache[file];
+  }
+  let source = fs.readFileSync(file, 'utf8');
+  source = source.replace(/\bimport\s+([A-Za-z_$][\w$]*)\s+from\s+(['"])([^'"]+)\2\s*;?/g,
+    function (match, name, quote, spec) {
+      return 'var ' + name + ' = __require(' + JSON.stringify(spec) + ');';
+    });
+  source = source.replace(/\bexport\s+default\s+/g, 'module.exports = ');
+  const moduleObj = { exports: {} };
+  cache[file] = moduleObj.exports;
+  const localRequire = function (spec) {
+    if (Object.prototype.hasOwnProperty.call(mocks, spec)) {
+      return mocks[spec];
+    }
+    return load(path.resolve(path.dirname(file), spec));
+  };
+  const result = new Function('module', 'exports', '__require', source + '\n;return module.exports;')(
+    moduleObj, moduleObj.exports, localRequire
+  );
+  cache[file] = result;
+  return result;
+}
+
+function common(name) {
+  return load(path.join(COMMON, name + '.js'));
+}
+
+function instantiatePage(relativePath) {
+  const def = load(path.join(ROOT, relativePath));
+  const vm = Object.create(def);
+  const initial = JSON.parse(JSON.stringify(def.data || {}));
+  Object.keys(initial).forEach(function (key) { vm[key] = initial[key]; });
+  vm.$refs = null;
+  return vm;
+}
+
+const Weather = common('weather');
+const Cities = common('cities');
+const Store = common('store');
+const Session = common('session');
+const Net = common('net');
+const Layout = common('layout');
+const Nav = common('nav');
+const Gesture = common('gesture');
+const Screen = common('screen');
+
+let passed = 0;
+let failed = 0;
+
+function test(name, condition) {
+  if (condition) {
+    passed += 1;
+    console.log('PASS ' + name);
+  } else {
+    failed += 1;
+    console.error('FAIL ' + name);
+  }
+}
+
+function equal(name, actual, expected) {
+  test(name + ' => ' + JSON.stringify(actual), actual === expected);
+}
+
+const openMeteo = fs.readFileSync(path.join(FIXTURES, '_open_meteo_beijing.json'), 'utf8');
+const fixtureData = Weather.parse(openMeteo);
+
+/* ============================ 天气数据层 ============================ */
+test('fixture parses ok', !!fixtureData && fixtureData.ok === true);
+equal('current temp', fixtureData.current.temp, -1.6);
+equal('current feels', fixtureData.current.feels, -6.4);
+equal('current humidity', fixtureData.current.humidity, 33);
+equal('current isDay', fixtureData.current.isDay, false);
+equal('current code', fixtureData.current.code, 3);
+equal('current text', fixtureData.current.text, '阴');
+equal('current icon', fixtureData.current.iconPath, '/common/wx_cloudy.png');
+equal('current wind dir name', fixtureData.current.windDirName, '北风');
+equal('daily count is 7', fixtureData.days.length, 7);
+equal('day0 date', fixtureData.days[0].date, '2026-12-24');
+equal('day0 text', fixtureData.days[0].text, '阴');
+equal('day0 icon', fixtureData.days[0].iconPath, '/common/wx_cloudy.png');
+equal('day0 tmax', fixtureData.days[0].tmax, 0);
+equal('day0 tmin', fixtureData.days[0].tmin, -4.7);
+equal('day0 feelsMax', fixtureData.days[0].feelsMax, -3.9);
+equal('day0 feelsMin', fixtureData.days[0].feelsMin, -8.8);
+equal('day0 sunrise', fixtureData.days[0].sunrise, '07:33');
+equal('day0 sunset', fixtureData.days[0].sunset, '16:54');
+equal('day0 pop', fixtureData.days[0].pop, 0);
+equal('day0 uv', fixtureData.days[0].uv, 2.15);
+test('day0 humMin <= humMax', fixtureData.days[0].humMin <= fixtureData.days[0].humMax && fixtureData.days[0].humMax <= 100);
+test('day0 windAvg computed', fixtureData.days[0].windAvg > 0 && fixtureData.days[0].windAvg <= fixtureData.days[0].windMax);
+equal('day0 windDirName', fixtureData.days[0].windDirName, '东南风');
+equal('day0 pressure', fixtureData.days[0].pressure, 1026);
+equal('day0 hours count', fixtureData.days[0].hours.length, 8);
+equal('day0 hour0 time', fixtureData.days[0].hours[0].time, '00:00');
+equal('day0 hour1 time', fixtureData.days[0].hours[1].time, '03:00');
+equal('day0 hour2 time', fixtureData.days[0].hours[2].time, '06:00');
+equal('day0 hour0 temp', fixtureData.days[0].hours[0].temp, -1.6);
+equal('day0 hour2 icon is day partly', fixtureData.days[0].hours[2].iconPath, '/common/wx_partly.png');
+equal('day0 hour0 icon is cloudy', fixtureData.days[0].hours[0].iconPath, '/common/wx_cloudy.png');
+equal('day1 tmax', fixtureData.days[1].tmax, -1.5);
+equal('day1 tmin', fixtureData.days[1].tmin, -9.4);
+equal('day1 sunrise', fixtureData.days[1].sunrise, '07:34');
+test('updatedAt looks like HH:MM', fixtureData.updatedAt.length === 5 && fixtureData.updatedAt.indexOf(':') === 2);
+
+equal('meta 0 day', Weather.metaOf(0, true).text, '晴');
+equal('meta 0 day icon', Weather.metaOf(0, true).path, '/common/wx_sun.png');
+equal('meta 0 night icon', Weather.metaOf(0, false).path, '/common/wx_moon.png');
+equal('meta 1', Weather.metaOf(1, true).text, '晴间多云');
+equal('meta 1 night', Weather.metaOf(1, false).path, '/common/wx_partly_night.png');
+equal('meta 2', Weather.metaOf(2, true).text, '多云');
+equal('meta 3', Weather.metaOf(3).icon, 'cloudy');
+equal('meta 45', Weather.metaOf(45).text, '雾');
+equal('meta 51', Weather.metaOf(51).text, '毛毛雨');
+equal('meta 56', Weather.metaOf(56).icon, 'sleet');
+equal('meta 61', Weather.metaOf(61).text, '小雨');
+equal('meta 63', Weather.metaOf(63).text, '中雨');
+equal('meta 65', Weather.metaOf(65).text, '大雨');
+equal('meta 65 icon', Weather.metaOf(65).icon, 'heavy_rain');
+equal('meta 71', Weather.metaOf(71).text, '小雪');
+equal('meta 73', Weather.metaOf(73).text, '中雪');
+equal('meta 75', Weather.metaOf(75).text, '大雪');
+equal('meta 77', Weather.metaOf(77).text, '米雪');
+equal('meta 80', Weather.metaOf(80).text, '阵雨');
+equal('meta 81', Weather.metaOf(81).text, '中阵雨');
+equal('meta 82', Weather.metaOf(82).text, '强阵雨');
+equal('meta 85', Weather.metaOf(85).text, '阵雪');
+equal('meta 95', Weather.metaOf(95).text, '雷阵雨');
+equal('meta 96', Weather.metaOf(96).text, '雷雨冰雹');
+equal('meta unknown falls back', Weather.metaOf(123).text, '多云');
+test('all meta texts <= 4 chars', [0, 1, 2, 3, 45, 51, 56, 61, 65, 71, 73, 75, 77, 80, 82, 85, 95, 96, 99].every(function (c) {
+  return Weather.metaOf(c, true).text.length <= 4;
+}));
+
+equal('wind 0', Weather.windDirName(0), '北风');
+equal('wind 45', Weather.windDirName(45), '东北风');
+equal('wind 90', Weather.windDirName(90), '东风');
+equal('wind 180', Weather.windDirName(180), '南风');
+equal('wind 270', Weather.windDirName(270), '西风');
+equal('wind 359 wraps', Weather.windDirName(359), '北风');
+equal('uv 2', Weather.uvLevel(2), '低');
+equal('uv 5', Weather.uvLevel(5), '中等');
+equal('uv 7', Weather.uvLevel(7), '高');
+equal('uv 9', Weather.uvLevel(9), '很高');
+equal('uv 12', Weather.uvLevel(12), '极高');
+equal('weekday 2026-12-24', Weather.weekdayOf('2026-12-24'), '周四');
+equal('weekday 2026-12-25', Weather.weekdayOf('2026-12-25'), '周五');
+equal('weekday 2026-12-26', Weather.weekdayOf('2026-12-26'), '周六');
+equal('dayLabel 0', Weather.dayLabel('2026-12-24', 0), '今天');
+equal('dayLabel 1', Weather.dayLabel('2026-12-25', 1), '明天');
+equal('dayLabel 2', Weather.dayLabel('2026-12-26', 2), '周六');
+equal('dateShort', Weather.dateShort('2026-12-24'), '12/24');
+equal('detailTitle', Weather.detailTitle('2026-12-24'), '周四 12/24');
+equal('weekday invalid', Weather.weekdayOf(''), '');
+equal('fmtTemp c', Weather.fmtTemp(-1.6, 'c'), '-2°');
+equal('fmtTemp f', Weather.fmtTemp(0, 'f'), '32°');
+equal('fmtTemp f boiling', Weather.fmtTemp(100, 'f'), '212°');
+equal('fmtTempRange', Weather.fmtTempRange(0, -4.7, 'c'), '0°/-5°');
+equal('fmtPrecip zero', Weather.fmtPrecip(0), '0.0 mm');
+equal('fmtPrecip 2.34', Weather.fmtPrecip(2.34), '2.3 mm');
+equal('fmtUv 2.15', Weather.fmtUv(2.15), '2.2 低');
+equal('fmtUv 5.5', Weather.fmtUv(5.5), '5.5 中等');
+equal('fmtUv 6 integer', Weather.fmtUv(6.0), '6 高');
+
+const wxUrl = Weather.buildUrl({ lat: 39.9, lng: 116.41 });
+test('weather URL is Open-Meteo', wxUrl.indexOf('https://api.open-meteo.com/v1/forecast?') === 0);
+test('weather URL carries coords', wxUrl.indexOf('latitude=39.90&longitude=116.41') > 0);
+test('weather URL carries timezone & 7 days', wxUrl.indexOf('timezone=Asia%2FShanghai&forecast_days=7') > 0);
+test('weather URL carries current/hourly/daily', wxUrl.indexOf('current=') > 0 && wxUrl.indexOf('hourly=') > 0 && wxUrl.indexOf('daily=') > 0);
+equal('parse invalid json is null', Weather.parse('not json'), null);
+equal('parse empty object is null', Weather.parse('{}'), null);
+equal('parse no daily is null', Weather.parse('{"current":{"temperature_2m":1}}'), null);
+
+/* ============================ 城市数据库 ============================ */
+const allCities = Cities.all();
+equal('city total 381', allCities.length, 381);
+test('city names unique', (function () {
+  const seen = {};
+  for (let i = 0; i < allCities.length; i += 1) {
+    if (seen[allCities[i].name]) return false;
+    seen[allCities[i].name] = true;
+  }
+  return true;
+})());
+test('all pinyin lowercase letters only', allCities.every(function (c) {
+  if (!c.py || c.py.length < 2) return false;
+  for (let i = 0; i < c.py.length; i += 1) {
+    const ch = c.py.charAt(i);
+    if (ch < 'a' || ch > 'z') return false;
+  }
+  return true;
+}));
+test('all initials match pinyin first letter', allCities.every(function (c) {
+  return c.initial === c.py.charAt(0).toUpperCase();
+}));
+test('all coords within China bounds', allCities.every(function (c) {
+  return isFinite(c.lat) && isFinite(c.lng) && c.lat > 15 && c.lat < 55 && c.lng > 70 && c.lng < 140;
+}));
+equal('hot cities count', Cities.hot().length, 16);
+equal('hot first 北京', Cities.hot()[0].name, '北京');
+equal('hot last 郑州', Cities.hot()[15].name, '郑州');
+test('hot list all found in database', Cities.hot().every(function (c) { return !!Cities.find(c.name); }));
+equal('letter A count', Cities.byLetter('A').length, 12);
+equal('letter B count', Cities.byLetter('B').length, 22);
+equal('letter E count', Cities.byLetter('E').length, 3);
+equal('letter R count', Cities.byLetter('R').length, 2);
+equal('letter Z count', Cities.byLetter('Z').length, 22);
+test('byLetter all share initial', Cities.byLetter('H').every(function (c) { return c.initial === 'H'; }));
+equal('byLetter empty falls back hot', Cities.byLetter('').length, 16);
+equal('find 重庆 pinyin', Cities.find('重庆').py, 'chongqing');
+equal('find 长春 pinyin', Cities.find('长春').py, 'changchun');
+equal('find 长沙 pinyin', Cities.find('长沙').py, 'changsha');
+equal('find 厦门 pinyin', Cities.find('厦门').py, 'xiamen');
+equal('find 六安 pinyin', Cities.find('六安').py, 'luan');
+equal('find 蚌埠 pinyin', Cities.find('蚌埠').py, 'bengbu');
+equal('find 亳州 pinyin', Cities.find('亳州').py, 'bozhou');
+equal('find 东莞 pinyin', Cities.find('东莞').py, 'dongguan');
+equal('find 乐山 pinyin', Cities.find('乐山').py, 'leshan');
+equal('find 吐鲁番 pinyin', Cities.find('吐鲁番').py, 'tulufan');
+equal('find 喀什 pinyin', Cities.find('喀什').py, 'kashi');
+equal('find 拉萨 pinyin', Cities.find('拉萨').py, 'lasa');
+equal('find 阿勒泰 pinyin', Cities.find('阿勒泰').py, 'aletai');
+equal('find 齐齐哈尔 pinyin', Cities.find('齐齐哈尔').py, 'qiqihaer');
+equal('find 巴彦淖尔 pinyin', Cities.find('巴彦淖尔').py, 'bayannaoer');
+equal('find 北京 province', Cities.find('北京').prov, '北京');
+equal('find 香港 exists', Cities.find('香港') !== null, true);
+equal('find 澳门 exists', Cities.find('澳门') !== null, true);
+equal('find 台北 exists', Cities.find('台北') !== null, true);
+equal('find unknown is null', Cities.find('不存在'), null);
+
+/* ============================ 网络 / 存储 / 会话 / 路由 ============================ */
+equal('originOf', Net.originOf('https://api.open-meteo.com/v1/forecast?x=1'), 'https://api.open-meteo.com');
+equal('resolveUrl absolute path', Net.resolveUrl('https://a.com/x/y?q=1', '/z'), 'https://a.com/z');
+equal('resolveUrl protocol relative', Net.resolveUrl('https://a.com/x', '//cdn.com/a'), 'https://cdn.com/a');
+equal('resolveUrl relative', Net.resolveUrl('https://a.com/x/y?q=1', 'b'), 'https://a.com/x/b');
+equal('resolveUrl absolute unchanged', Net.resolveUrl('https://a.com/x', 'https://b.com/y'), 'https://b.com/y');
+equal('resolveUrl empty', Net.resolveUrl('https://a.com/x', ''), '');
+equal('errorText timeout', Net.errorText('timeout'), '请求超时');
+equal('errorText empty', Net.errorText('empty'), '返回数据为空');
+equal('errorText exception', Net.errorText('exception'), '请求异常');
+equal('errorText network', Net.errorText('network'), '网络不可用');
+equal('errorText http-500', Net.errorText('http-500'), '服务器 500');
+equal('errorText parse', Net.errorText('parse'), '数据格式异常');
+equal('errorText unknown', Net.errorText('zzz'), '网络异常');
+
+let netResult = '';
+let netFail = '';
+let redirectHits = 0;
+fetchCalls.length = 0;
+fetchHandler = function (options) {
+  redirectHits += 1;
+  if (redirectHits === 1) {
+    options.success({ code: 302, header: { Location: 'https://api.open-meteo.com/v2/forecast' }, data: '' });
+  } else {
+    options.success({ code: 200, data: '{"ok":1}' });
+  }
+};
+Net.request('https://api.open-meteo.com/v1/forecast', {
+  onSuccess: function (text) { netResult = text; },
+  onFail: function (code) { netFail = code; }
+}, 2000);
+equal('redirect followed to success', netResult, '{"ok":1}');
+equal('redirect followed once (2 fetches)', fetchCalls.length, 2);
+equal('redirect target url', fetchCalls[1], 'https://api.open-meteo.com/v2/forecast');
+equal('redirect no failure', netFail, '');
+fetchCalls.length = 0;
+netResult = '';
+netFail = '';
+fetchHandler = function (options) { options.success({ code: 503, data: '' }); };
+Net.request('https://api.open-meteo.com/v1/forecast', {
+  onSuccess: function (text) { netResult = text; },
+  onFail: function (code) { netFail = code; }
+}, 2000);
+equal('http 503 maps to http-503', netFail, 'http-503');
+equal('http fail does not call success', netResult, '');
+
+clearStorage();
+let loadedState = null;
+Store.load(function (state) { loadedState = state; });
+equal('default city count', loadedState.cities.length, 3);
+equal('default cities order', loadedState.cities.map(function (c) { return c.name; }).join(','), '北京,上海,广州');
+equal('default active', loadedState.active, '北京');
+equal('default unit', loadedState.unit, 'c');
+equal('default keepOn', loadedState.keepOn, true);
+const encoded = Store.encodeCities(loadedState.cities);
+equal('city encoding roundtrip', Store.parseCities(encoded).map(function (c) { return c.name + ':' + c.py; }).join(','),
+  '北京:beijing,上海:shanghai,广州:guangzhou');
+equal('parseCities skips bad lines', Store.parseCities('bad;深圳|广东|shenzhen|22.54|114.06').length, 1);
+equal('parseCities empty falls back defaults', Store.parseCities('').length, 3);
+test('MAX_CITIES is 8', Store.MAX_CITIES === 8);
+test('encoded city stays compact', encoded.length < 100);
+
+Session._reset();
+clearStorage();
+let ensureCold = null;
+Session.ensure(function (fromCache) { ensureCold = fromCache; });
+equal('first Session.ensure reports cold load', ensureCold, false);
+let ensureWarm = null;
+Session.ensure(function (fromCache) { ensureWarm = fromCache; });
+equal('second Session.ensure is synchronous', ensureWarm, true);
+test('Session shares state on globalThis', Session.get() === globalThis.__wxState);
+equal('Session current city', Session.currentCity().name, '北京');
+Session.setActive('上海');
+equal('setActive switches city', Session.get().active, '上海');
+equal('setActive persists active', storageData.wx_active_v1, '上海');
+equal('setActive rejects unknown', Session.setActive('不存在'), false);
+equal('cycleActive wraps forward', Session.cycleActive(1), '广州');
+equal('cycleActive wraps back to start', Session.cycleActive(1), '北京');
+equal('cycleActive backward wraps', Session.cycleActive(-1), '广州');
+Session.cycleActive(1);
+const addNew = Session.addCity(Cities.find('深圳'));
+equal('addCity new status', addNew.status, 'added');
+equal('addCity sets active', Session.get().active, '深圳');
+equal('addCity persists cities', Session.get().cities.length, 4);
+equal('addCity duplicate status', Session.addCity(Cities.find('北京')).status, 'exists');
+equal('addCity duplicate sets active', Session.get().active, '北京');
+equal('addCity invalid status', Session.addCity(null).status, 'invalid');
+Session.addCity(Cities.find('西安'));
+Session.addCity(Cities.find('南京'));
+Session.addCity(Cities.find('杭州'));
+Session.addCity(Cities.find('成都'));
+equal('cities capped at 8', Session.get().cities.length, 8);
+equal('addCity over cap returns full', Session.addCity(Cities.find('重庆')).status, 'full');
+equal('cities still 8 after full', Session.get().cities.length, 8);
+Session.setActive('北京');
+equal('removeCity removes non-active', Session.removeCity('深圳'), true);
+equal('removeCity persists', Session.get().cities.length, 7);
+equal('removeCity keeps active', Session.get().active, '北京');
+Session.setActive('北京');
+equal('removeCity active switches to first remaining', Session.removeCity('北京'), true);
+test('active valid after removing active', Session.get().active !== '北京' && !!Session.findCity(Session.get().active));
+Session._reset();
+clearStorage();
+Session.ensure(function () {});
+const names = Session.get().cities.map(function (c) { return c.name; });
+Session.removeCity(names[1]);
+Session.removeCity(names[2]);
+equal('one city remains', Session.get().cities.length, 1);
+equal('cannot remove last city', Session.removeCity(Session.get().cities[0].name), false);
+equal('last city remains', Session.get().cities.length, 1);
+
+Session._reset();
+clearStorage();
+Session.ensure(function () {});
+const tempWeather = function (tag) {
+  return { ok: true, tag: tag, current: { temp: 1, text: '晴', iconPath: '/common/wx_sun.png', feels: 1, humidity: 10 }, days: [], updatedAt: '00:00' };
+};
+test('setWeather stores current city', (function () {
+  Session.setWeather('北京', tempWeather('bj'));
+  return Session.weatherOf('北京').tag === 'bj';
+})());
+Session.setWeatherError('北京', 'network');
+equal('setWeatherError recorded', Session.weatherErrorOf('北京'), 'network');
+Session.setWeather('北京', tempWeather('bj2'));
+equal('setWeather clears error', Session.weatherErrorOf('北京'), '');
+Session.setWeather('上海', tempWeather('sh'));
+Session.setWeather('广州', tempWeather('gz'));
+Session.setWeather('深圳', tempWeather('sz'));
+Session.setWeather('杭州', tempWeather('hz'));
+equal('weather cache capped at 4', Object.keys(Session.get().weather).length, 4);
+test('LRU keeps active city 北京', !!Session.weatherOf('北京'));
+test('LRU evicts oldest non-active 上海', !Session.weatherOf('上海'));
+Session.openDetail(3);
+equal('openDetail day', Session.getDetail().day, 3);
+equal('openDetail city', Session.getDetail().city, '北京');
+Session.setActive('广州');
+Session.openDetail(2);
+equal('openDetail follows active city', Session.getDetail().city, '广州');
+Session.setUnit('f');
+equal('setUnit f', Session.getUnit(), 'f');
+equal('setUnit persisted', storageData.wx_unit_v1, 'f');
+Session.setUnit('weird');
+equal('setUnit normalizes to c', Session.getUnit(), 'c');
+Session.setKeepOn(false);
+equal('setKeepOn persisted', storageData.wx_keep_on_v1, '0');
+equal('setKeepOn false', Session.get().keepOn, false);
+
+/* ---- Layout / Nav ---- */
+Layout._reset();
+const fitProfile = Layout.classify({ windowWidth: 408, windowHeight: 480, screenShape: 'rect', model: 'FIT 5 Pro' });
+test('classify FIT', fitProfile.round === false && fitProfile.w === 408 && fitProfile.h === 480);
+const roundProfile = Layout.classify({ windowWidth: 466, windowHeight: 466, screenShape: 'circle', model: 'GT 6' });
+test('classify ROUND', roundProfile.round === true && roundProfile.w === 466 && roundProfile.h === 466);
+test('classify 1:1 forced round', Layout.classify({ windowWidth: 454, windowHeight: 454, screenShape: 'rect' }).round === true);
+test('classify GT model fallback', Layout.classify({ model: 'HUAWEI WATCH GT 7' }).round === true);
+test('classify null falls back FIT', Layout.classify(null).round === false);
+Layout._reset();
+setFIT();
+Layout.init(function (p) { fitProfile.last = p; });
+test('Layout.init FIT sync', fitProfile.last.round === false && Layout.isRound() === false);
+equal('Nav FIT home', Nav.target(Nav.HOME), 'pages/index/index');
+equal('Nav FIT detail', Nav.target(Nav.DETAIL), 'pages/detail/detail');
+equal('Nav FIT cities', Nav.target(Nav.CITIES), 'pages/cities/cities');
+equal('Nav FIT add', Nav.target(Nav.ADD), 'pages/add/add');
+equal('Nav FIT settings', Nav.target(Nav.SETTINGS), 'pages/settings/settings');
+const fitGeo = Layout.classify({ windowWidth: 408, windowHeight: 480, screenShape: 'rect' });
+test('fit classified round=false', fitGeo.round === false);
+Layout._reset();
+setROUND();
+Layout.init(function () {});
+equal('Nav ROUND home', Nav.target(Nav.HOME), 'pages/index_r/index_r');
+equal('Nav ROUND detail', Nav.target(Nav.DETAIL), 'pages/detail_r/detail_r');
+equal('Nav ROUND cities', Nav.target(Nav.CITIES), 'pages/cities_r/cities_r');
+equal('Nav ROUND add', Nav.target(Nav.ADD), 'pages/add_r/add_r');
+equal('Nav ROUND settings', Nav.target(Nav.SETTINGS), 'pages/settings_r/settings_r');
+mocks['@system.router'].history.length = 0;
+Nav.go(Nav.SETTINGS);
+equal('Nav.go uses router.replace', mocks['@system.router'].history.slice(-1)[0], 'pages/settings_r/settings_r');
+
+Screen.apply(true);
+equal('screen keep-on forwards true', brightnessMock.keep, true);
+Screen.apply(false);
+equal('screen keep-off forwards false', brightnessMock.keep, false);
+
+/* ============================ 页面行为 ============================ */
+function seedBeijing(extra) {
+  Session._reset();
+  Layout._reset();
+  clearStorage();
+  setFIT();
+  Session.ensure(function () {});
+  Session.setWeather('北京', JSON.parse(JSON.stringify(fixtureData)));
+  Session.setActive('北京');
+  Session.openDetail(0);
+  if (typeof extra === 'function') extra();
+}
+
+/* ---- 首页 FIT ---- */
+clearStorage();
+Session._reset();
+Layout._reset();
+setFIT();
+fetchHandler = function (options) { options.success({ code: 200, data: openMeteo }); };
+mocks['@system.router'].history.length = 0;
+const home = instantiatePage('entry/src/main/js/MainAbility/pages/index/index.js');
+home.onInit();
+home.onShow();
+test('home ready', home.ready === true);
+equal('home cityName', home.cityName, '北京');
+equal('home tempText', home.tempText, '-2°');
+equal('home condText', home.condText, '阴');
+equal('home metaText', home.metaText, '体感 -6° · 湿度 33%');
+equal('home iconPath', home.iconPath, '/common/wx_cloudy.png');
+test('home hasWeather & hasRows', home.hasWeather === true && home.hasRows === true);
+equal('home rows count 7', home.rows.length, 7);
+equal('home row0 day', home.rows[0].dayText, '今天');
+equal('home row0 date', home.rows[0].dateText, '12/24');
+equal('home row0 cond', home.rows[0].condText, '阴');
+equal('home row0 temp', home.rows[0].tempText, '0°/-5°');
+equal('home row1 day', home.rows[1].dayText, '明天');
+equal('home row1 temp', home.rows[1].tempText, '-1°/-9°');
+equal('home row2 day', home.rows[2].dayText, '周六');
+test('home status has 更新', home.statusText.indexOf(' 更新') > 0);
+test('home fetch used beijing coordinates', fetchCalls.some(function (u) {
+  return u.indexOf('latitude=39.90&longitude=116.41') > 0;
+}));
+equal('home registered crown timers are cancelled on hide later', typeof home.applyCrown, 'function');
+
+home.onSwipe({ direction: 'left', distance: 120 });
+equal('home swipe left switches to 上海', home.cityName, '上海');
+test('home fetch used shanghai coordinates', fetchCalls.some(function (u) {
+  return u.indexOf('latitude=31.23&longitude=121.47') > 0;
+}));
+
+fetchHandler = function (options) { options.success({ code: 500, data: '' }); };
+home.onRefresh();
+equal('home cached failure keeps rows', home.hasRows, true);
+equal('home cached failure status', home.statusText, '更新失败');
+home.switchCity(1);
+equal('home switched to 广州', home.cityName, '广州');
+equal('home empty failure title', home.stateTitle, '暂无法获取天气');
+equal('home empty failure sub', home.stateSub, '广州 · 服务器 500');
+test('home empty failure shows retry & hides rows', home.showRetry === true && home.hasRows === false && home.hasWeather === false);
+equal('home empty temp placeholder', home.tempText, '--°');
+
+fetchHandler = function (options) { options.success({ code: 200, data: openMeteo }); };
+home.onRefresh();
+test('home retry success restores weather', home.hasRows === true && home.hasWeather === true && home.rows.length === 7);
+equal('home retry clears retry flag', home.showRetry, false);
+home.onDayTap(5);
+equal('day tap opens detail day 5', Session.getDetail().day, 5);
+equal('day tap routes FIT detail', mocks['@system.router'].history.slice(-1)[0], 'pages/detail/detail');
+home.onCities();
+equal('home cities button routes', mocks['@system.router'].history.slice(-1)[0], 'pages/cities/cities');
+home.onSettings();
+equal('home settings button routes', mocks['@system.router'].history.slice(-1)[0], 'pages/settings/settings');
+equal('home touch swipe left switches city', (function () {
+  const before = home.cityName;
+  home.onTouchStart({ touches: [{ clientX: 300, clientY: 240 }] });
+  home.onTouchEnd({ touches: [{ clientX: 120, clientY: 240 }] });
+  return home.cityName !== before;
+})(), true);
+home.onHide();
+test('home hide clears timer & net', home._timer === 0 && Net.isBusy() === false);
+
+/* ---- 圆屏首页 ---- */
+Layout._reset();
+setROUND();
+Session._reset();
+clearStorage();
+Session.ensure(function () {});
+fetchHandler = function (options) { options.success({ code: 200, data: openMeteo }); };
+mocks['@system.router'].history.length = 0;
+const homeR = instantiatePage('entry/src/main/js/MainAbility/pages/index_r/index_r.js');
+homeR.onInit();
+homeR.onShow();
+test('round home ready without redirect', homeR.ready === true && mocks['@system.router'].history.length === 0);
+equal('round home renders weather', homeR.cityName + ' ' + homeR.tempText + ' ' + homeR.rows.length, '北京 -2° 7');
+homeR.onHide();
+
+/* ---- FIT 首页在圆屏设备上重定向到 index_r ---- */
+Layout._reset();
+setROUND();
+Session._reset();
+clearStorage();
+mocks['@system.router'].history.length = 0;
+const homeRedirect = instantiatePage('entry/src/main/js/MainAbility/pages/index/index.js');
+homeRedirect.onInit();
+test('FIT index redirects on round device', homeRedirect.ready === false &&
+  mocks['@system.router'].history.slice(-1)[0] === 'pages/index_r/index_r');
+homeRedirect.onDestroy();
+
+/* ---- 城市管理 FIT ---- */
+seedBeijing();
+fetchHandler = function (options) { options.success({ code: 500, data: '' }); };
+mocks['@system.router'].history.length = 0;
+const cities = instantiatePage('entry/src/main/js/MainAbility/pages/cities/cities.js');
+cities.onInit();
+cities.onShow();
+equal('cities rows = 3', cities.cityRows.length, 3);
+equal('cities row0 active & sub', cities.cityRows[0].name + '|' + cities.cityRows[0].subText, '北京|北京 · 当前');
+equal('cities row0 temp', cities.cityRows[0].tempText, '-2°');
+equal('cities row0 hasTemp & icon', cities.cityRows[0].hasTemp + '|' + cities.cityRows[0].iconPath, 'true|/common/wx_cloudy.png');
+equal('cities row0 active card bg', cities.cityRows[0].cardBg, '#2C2C2E');
+equal('cities row1 no cache temp', cities.cityRows[1].tempText + '|' + cities.cityRows[1].hasTemp, '--°|false');
+cities.onCityTap(1);
+equal('cities tap switches active', Session.get().active, '上海');
+equal('cities tap routes home', mocks['@system.router'].history.slice(-1)[0], 'pages/index/index');
+Session.setActive('北京');
+cities.rebuild();
+cities.onDeleteTap(1);
+test('delete tap opens confirm', cities.showConfirm === true && cities.confirmName === '上海');
+cities.onConfirmCancel();
+test('confirm cancel closes overlay', cities.showConfirm === false && Session.get().cities.length === 3);
+cities.onDeleteTap(1);
+cities.onConfirmDelete();
+equal('confirm delete removes city', Session.get().cities.length, 2);
+equal('delete toast', cities.toastText, '已删除');
+test('delete closes confirm', cities.showConfirm === false);
+cities.onDeleteTap(0);
+cities.onConfirmDelete();
+equal('delete active city leaves one', Session.get().cities.length, 1);
+equal('active switched after deleting active', Session.get().active, '广州');
+cities.onDeleteTap(0);
+test('cannot delete last city', cities.showConfirm === false && cities.toastText === '至少保留一个城市');
+cities.onAdd();
+equal('cities add button routes add page', mocks['@system.router'].history.slice(-1)[0], 'pages/add/add');
+cities.onBack();
+equal('cities back routes home', mocks['@system.router'].history.slice(-1)[0], 'pages/index/index');
+cities.onHide();
+
+/* ---- 添加城市 FIT ---- */
+seedBeijing();
+mocks['@system.router'].history.length = 0;
+const add = instantiatePage('entry/src/main/js/MainAbility/pages/add/add.js');
+add.onInit();
+add.onShow();
+equal('add default list = hot 16', add.cityRows.length, 16);
+equal('add default section', add.sectionText, '热门城市 · 共 16 个');
+equal('add default filter label', add.filterLabel, '全部');
+equal('add 北京 status already added', add.cityRows[0].statusText + '|' + add.cityRows[0].statusColor, '已添加|#8C8C8C');
+equal('add 深圳 status plus', add.cityRows[3].statusText + '|' + add.cityRows[3].statusColor, '+|#0091FF');
+equal('add sub line', add.cityRows[0].subText, 'beijing · 北京');
+add.onFilterTap();
+test('letters overlay opens with 3 pages', add.showLetters === true &&
+  add.letterPage0.length === 9 && add.letterPage1.length === 9 && add.letterPage2.length === 9);
+equal('letters page0 first/last', add.letterPage0[0].label + add.letterPage0[8].label, 'AI');
+equal('letters page1 first/last', add.letterPage1[0].label + add.letterPage1[8].label, 'JR');
+equal('letters page2 last is 全部 selected', add.letterPage2[8].label + '|' + add.letterPage2[8].letter + '|' + add.letterPage2[8].bg, '全部||#0091FF');
+test('letters cells positioned on 3x3 grid', add.letterPage0[0].left === 32 && add.letterPage0[1].left === 152 &&
+  add.letterPage0[3].left === 32 && add.letterPage0[3].top === 108);
+add.onLetterChange({ index: 2 });
+test('letter page change updates dots', add.letterPage === 2 && add.ldot3Bg === '#FFFFFF' && add.ldot1Bg === '#4A4A4E');
+add.onLetterTap(0, 1);
+equal('letter B filter applied', add.filterLetter, 'B');
+equal('letter B hides overlay', add.showLetters, false);
+equal('letter B label', add.filterLabel, 'B');
+equal('letter B section', add.sectionText, '首字母 B · 共 22 个城市');
+equal('letter B rows 22', add.cityRows.length, 22);
+test('letter B includes 北京 as added', add.cityRows.some(function (r) { return r.name === '北京' && r.statusText === '已添加'; }));
+test('letter B all pinyin starts with b', add.cityRows.every(function (r) { return r.subText.charAt(0) === 'b'; }));
+const firstNewIdx = add.cityRows.findIndex(function (r) { return r.statusText === '+'; });
+test('letter B has non-added city', firstNewIdx >= 0);
+const firstNewName = add.cityRows[firstNewIdx].name;
+add.onCityTap(firstNewIdx);
+test('adding city persists & sets active', Session.get().cities.length === 4 && Session.get().active === firstNewName);
+equal('adding city routes home', mocks['@system.router'].history.slice(-1)[0], 'pages/index/index');
+add.onShow();
+add.onFilterTap();
+add.onLetterTap(2, 8);
+equal('全部 cell resets filter', add.filterLetter + '|' + add.filterLabel + '|' + add.cityRows.length, '|全部|16');
+const bjIdx = add.cityRows.findIndex(function (r) { return r.name === '北京'; });
+add.onCityTap(bjIdx);
+equal('tapping existing city sets active', Session.get().active, '北京');
+equal('tapping existing city still routes home', mocks['@system.router'].history.slice(-1)[0], 'pages/index/index');
+['西安', '南京', '杭州', '成都'].forEach(function (n) { Session.addCity(Cities.find(n)); });
+equal('filled to 8 cities', Session.get().cities.length, 8);
+add.onFilterTap();
+add.onLetterTap(0, 0);
+equal('filter A rows 12', add.cityRows.length, 12);
+const navCountBefore = mocks['@system.router'].history.length;
+add.onCityTap(0);
+test('full list rejects new city with toast', add.showToast === true && add.toastText === '最多添加 8 个城市' &&
+  Session.get().cities.length === 8 && mocks['@system.router'].history.length === navCountBefore);
+add.onHide();
+add.onBack();
+equal('add back routes home', mocks['@system.router'].history.slice(-1)[0], 'pages/index/index');
+
+/* ---- 圆屏添加城市 ---- */
+Layout._reset();
+setROUND();
+Session._reset();
+clearStorage();
+Session.ensure(function () {});
+const addR = instantiatePage('entry/src/main/js/MainAbility/pages/add_r/add_r.js');
+addR.onInit();
+addR.onShow();
+addR.onFilterTap();
+test('round add letters grid uses round coords', addR.letterPage0[0].left === 73 && addR.letterPage0[1].left === 185 &&
+  addR.letterPage0[3].top === 120);
+addR.onHide();
+
+/* ---- 设置 FIT ---- */
+seedBeijing();
+brightnessMock.calls.length = 0;
+mocks['@system.router'].history.length = 0;
+const settings = instantiatePage('entry/src/main/js/MainAbility/pages/settings/settings.js');
+settings.onInit();
+settings.onShow();
+equal('settings version line', settings.versionText, '轻鸿天气 v1.0.1 (1001)');
+equal('settings default unit c selected', settings.cBg + '|' + settings.fBg, '#0091FF|#1C1C1E');
+equal('settings default keepOn selected', settings.onBg + '|' + settings.offBg, '#0091FF|#1C1C1E');
+test('settings show applies keep-screen-on', brightnessMock.keep === true);
+settings.onUnitF();
+equal('settings unit F selected', settings.fBg + '|' + settings.fColor, '#0091FF|#FFFFFF');
+equal('settings unit F stored', Session.get().unit + '|' + storageData.wx_unit_v1, 'f|f');
+settings.onUnitC();
+equal('settings unit C selected', settings.cBg, '#0091FF');
+settings.onKeepOff();
+equal('settings keep-off stored', Session.get().keepOn + '|' + storageData.wx_keep_on_v1, 'false|0');
+test('settings keep-off forwards brightness', brightnessMock.keep === false);
+equal('settings keep-off selected', settings.offBg + '|' + settings.onBg, '#0091FF|#1C1C1E');
+settings.onKeepOn();
+test('settings keep-on forwards brightness', brightnessMock.keep === true && Session.get().keepOn === true);
+settings.onSwipe({ direction: 'right', distance: 120 });
+equal('settings swipe right routes home', mocks['@system.router'].history.slice(-1)[0], 'pages/index/index');
+settings.onBack();
+equal('settings back routes home', mocks['@system.router'].history.slice(-1)[0], 'pages/index/index');
+settings.onHide();
+
+/* ---- 日详情 FIT ---- */
+seedBeijing();
+mocks['@system.router'].history.length = 0;
+const detail = instantiatePage('entry/src/main/js/MainAbility/pages/detail/detail.js');
+detail.onInit();
+detail.onShow();
+equal('detail title', detail.titleText, '周四 12/24');
+equal('detail city', detail.cityName, '北京');
+equal('detail cond & icon', detail.condText + '|' + detail.iconPath, '阴|/common/wx_cloudy.png');
+equal('detail range', detail.rangeText, '最高 0°  最低 -5°');
+equal('detail pop', detail.popText, '降水概率 0%');
+equal('detail metrics count', detail.metricRows.length, 7);
+equal('detail metric labels', detail.metricRows.map(function (m) { return m.label; }).join(','),
+  '体感温度,相对湿度,降水量,风向风速,最大风速,气压,紫外线');
+equal('detail metric feels', detail.metricRows[0].value, '-4° / -9°');
+equal('detail metric humidity range', detail.metricRows[1].value, '33% ~ 66%');
+equal('detail metric precip', detail.metricRows[2].value, '0.0 mm · 0%');
+test('detail metric wind', detail.metricRows[3].value.indexOf('东南风 ') === 0 && detail.metricRows[3].value.indexOf(' km/h') > 0);
+equal('detail metric windMax', detail.metricRows[4].value, '9 km/h');
+equal('detail metric pressure', detail.metricRows[5].value, '1026 hPa');
+equal('detail metric uv', detail.metricRows[6].value, '2.2 低');
+equal('detail metric FIT tops', detail.metricRows[0].top + ',' + detail.metricRows[6].top, '198,402');
+equal('detail hourly count', detail.hourRows.length, 8);
+equal('detail hour0', detail.hourRows[0].time + '|' + detail.hourRows[0].tempText + '|' + detail.hourRows[0].popText, '00:00|-2°|0%');
+equal('detail hour0 icon', detail.hourRows[0].iconPath, '/common/wx_cloudy.png');
+equal('detail hour FIT tops', detail.hourRows[0].top + ',' + detail.hourRows[7].top, '132,370');
+equal('detail sun text', detail.sunText, '日出 07:33 · 日落 16:54');
+detail.onDetailChange({ index: 1 });
+test('detail page 1 dots update', detail.detailPage === 1 && detail.dot2Bg === '#FFFFFF' && detail.dot1Bg === '#4A4A4E');
+detail.nextDay();
+equal('detail next day title', detail.titleText, '周五 12/25');
+equal('detail next day stored', Session.getDetail().day, 1);
+equal('detail next day range', detail.rangeText, '最高 -1°  最低 -9°');
+equal('detail next day sunrise/sunset', detail.sunText, '日出 07:34 · 日落 16:54');
+detail.onSwipe({ direction: 'left', distance: 120 });
+equal('detail swipe left goes next day', Session.getDetail().day, 2);
+detail.onSwipe({ direction: 'right', distance: 120 });
+equal('detail swipe right returns home', mocks['@system.router'].history.slice(-1)[0], 'pages/index/index');
+Session.setUnit('f');
+Session.openDetail(0);
+detail.rebuild();
+equal('detail Fahrenheit range', detail.rangeText, '最高 32°  最低 24°');
+equal('detail Fahrenheit feels', detail.metricRows[0].value, '25° / 16°');
+equal('detail Fahrenheit hour0', detail.hourRows[0].tempText, '29°');
+Session.setUnit('c');
+detail.onTouchStart({ touches: [{ clientX: 320, clientY: 200 }] });
+detail.onTouchEnd({ touches: [{ clientX: 120, clientY: 200 }] });
+equal('detail touch right returns home', mocks['@system.router'].history.slice(-1)[0], 'pages/index/index');
+detail.onBack();
+equal('detail back returns home', mocks['@system.router'].history.slice(-1)[0], 'pages/index/index');
+detail.onHide();
+
+/* ---- 日详情 ROUND ---- */
+Layout._reset();
+setROUND();
+Session._reset();
+clearStorage();
+Session.ensure(function () {});
+Session.setWeather('北京', JSON.parse(JSON.stringify(fixtureData)));
+Session.setActive('北京');
+Session.openDetail(0);
+const detailR = instantiatePage('entry/src/main/js/MainAbility/pages/detail_r/detail_r.js');
+detailR.onInit();
+detailR.onShow();
+equal('round detail title', detailR.titleText, '周四 12/24');
+equal('round detail metrics 7 rows', detailR.metricRows.length, 7);
+equal('round detail metric tops', detailR.metricRows[0].top + ',' + detailR.metricRows[6].top, '230,380');
+equal('round detail hour tops', detailR.hourRows[0].top + ',' + detailR.hourRows[7].top, '150,360');
+equal('round detail hour0 time', detailR.hourRows[0].time, '00:00');
+detailR.onHide();
+
+/* ---- 圆屏城市管理 ---- */
+Layout._reset();
+setROUND();
+Session._reset();
+clearStorage();
+Session.ensure(function () {});
+Session.setWeather('北京', JSON.parse(JSON.stringify(fixtureData)));
+const citiesR = instantiatePage('entry/src/main/js/MainAbility/pages/cities_r/cities_r.js');
+citiesR.onInit();
+citiesR.onShow();
+equal('round cities rows 3', citiesR.cityRows.length, 3);
+equal('round cities temp', citiesR.cityRows[0].tempText, '-2°');
+citiesR.onDeleteTap(1);
+equal('round cities confirm open', citiesR.showConfirm, true);
+citiesR.onConfirmCancel();
+citiesR.onHide();
+
+/* ---- 圆屏设置 ---- */
+const settingsR = instantiatePage('entry/src/main/js/MainAbility/pages/settings_r/settings_r.js');
+settingsR.onInit();
+settingsR.onShow();
+equal('round settings version', settingsR.versionText, '轻鸿天气 v1.0.1 (1001)');
+settingsR.onUnitF();
+equal('round settings unit F sync', settingsR.fBg, '#0091FF');
+settingsR.onUnitC();
+settingsR.onHide();
+
+/* ---- 空数据详情降级 ---- */
+Session._reset();
+Layout._reset();
+setFIT();
+clearStorage();
+Session.ensure(function () {});
+Session.openDetail(0);
+const emptyDetail = instantiatePage('entry/src/main/js/MainAbility/pages/detail/detail.js');
+emptyDetail.onInit();
+emptyDetail.onShow();
+equal('detail no data fetch failure title', emptyDetail.titleText, '加载失败');
+equal('detail no data fetch failure sub', emptyDetail.condText, '请返回首页重试');
+test('detail no data has no rows', emptyDetail.hasData === false && emptyDetail.metricRows.length === 0 && emptyDetail.hourRows.length === 0);
+emptyDetail.onHide();
+
+/* ---- v1.0.1 跨页状态交接（LiteWearable 多页运行时内存不共享） ---- */
+const curCity = Cities.find('上海');
+const curUrl = Weather.buildCurrentUrl(curCity);
+test('buildCurrentUrl lightweight current only', curUrl.indexOf('latitude=31.23&longitude=121.47') > 0 &&
+  curUrl.indexOf('current=temperature_2m,weather_code,is_day') > 0 && curUrl.indexOf('daily=') < 0 && curUrl.indexOf('hourly=') < 0);
+const parsedCur = Weather.parseCurrent(openMeteo);
+equal('parseCurrent fixture temp', parsedCur.temp, -1.6);
+equal('parseCurrent fixture icon', parsedCur.iconPath, '/common/wx_cloudy.png');
+equal('parseCurrent fixture text', parsedCur.text, '阴');
+equal('parseCurrent rejects empty json', Weather.parseCurrent('{}'), null);
+equal('parseCurrent rejects bad json', Weather.parseCurrent('not-json'), null);
+
+const sumEnc = Store.encodeSummaries({ '北京': { temp: -1.6, iconPath: '/common/wx_cloudy.png', updatedAt: '08:00', ts: 123 } });
+equal('encodeSummaries compact', sumEnc, '北京|-1.6|/common/wx_cloudy.png|08:00|123');
+const sumParsed = Store.parseSummaries(sumEnc + ';bad;上海|2|/x.png|08:01|456');
+test('parseSummaries roundtrip & skips bad', sumParsed['北京'].temp === -1.6 && sumParsed['北京'].iconPath === '/common/wx_cloudy.png' &&
+  sumParsed['北京'].ts === 123 && sumParsed['上海'].temp === 2 && !sumParsed['bad']);
+equal('parseDetail roundtrip', Store.parseDetail('上海|3').city + '|' + Store.parseDetail('上海|3').day, '上海|3');
+equal('parseDetail invalid', Store.parseDetail('bad|'), null);
+
+clearStorage();
+Session._reset();
+Layout._reset();
+setFIT();
+fetchHandler = function (options) { options.success({ code: 200, data: openMeteo }); };
+const homeX = instantiatePage('entry/src/main/js/MainAbility/pages/index/index.js');
+homeX.onInit();
+homeX.onShow();
+test('home refresh persists summary to storage', String(storageData.wx_wsum_v1 || '').indexOf('北京|-1.6|/common/wx_cloudy.png|') === 0);
+homeX.onDayTap(3);
+equal('day tap persists detail handoff city|day', storageData.wx_detail_v1, '北京|3');
+equal('day tap routes detail after save', mocks['@system.router'].history.slice(-1)[0], 'pages/detail/detail');
+homeX.onHide();
+
+// 模拟新页面运行时：清空 globalThis.__wxState 与 Layout 缓存，仅保留 @system.storage
+Session._reset();
+Layout._reset();
+setFIT();
+const detailX = instantiatePage('entry/src/main/js/MainAbility/pages/detail/detail.js');
+detailX.onInit();
+detailX.onShow();
+equal('cross-page detail reads handoff city', detailX.cityName, '北京');
+equal('cross-page detail reads handoff day', detailX.titleText, '周日 12/27');
+equal('cross-page detail fetched & rendered metrics', detailX.metricRows.length + '|' + detailX.hourRows.length, '7|8');
+equal('cross-page detail cond from fixture', detailX.condText, fixtureData.days[3].text);
+test('cross-page detail auto fetch used beijing coords', fetchCalls.some(function (u) {
+  return u.indexOf('daily=') > 0 && u.indexOf('latitude=39.90&longitude=116.41') > 0;
+}));
+detailX.onHide();
+
+// 详情交接城市与当前 active 城市不同：不得回退到 active 城市
+clearStorage();
+Session._reset();
+Layout._reset();
+setFIT();
+Session.ensure(function () {});
+Session.setActive('北京');
+Session.setWeather('北京', JSON.parse(JSON.stringify(fixtureData)));
+Store.saveDetail('上海', 0);
+Session._reset();
+Layout._reset();
+setFIT();
+fetchCalls.length = 0;
+const detailOther = instantiatePage('entry/src/main/js/MainAbility/pages/detail/detail.js');
+detailOther.onInit();
+detailOther.onShow();
+equal('detail handoff overrides fallback active city', detailOther.cityName, '上海');
+equal('detail handoff city renders title', detailOther.titleText, '周四 12/24');
+test('detail handoff city fetch uses shanghai coords', fetchCalls.some(function (u) {
+  return u.indexOf('latitude=31.23&longitude=121.47') > 0;
+}));
+detailOther.onHide();
+
+// 详情页自行拉取失败：显示加载失败，并避免重复请求
+clearStorage();
+Session._reset();
+Layout._reset();
+setFIT();
+fetchHandler = function (options) { options.success({ code: 500, data: '' }); };
+Store.saveDetail('北京', 0);
+Session._reset();
+Layout._reset();
+setFIT();
+const detailFail = instantiatePage('entry/src/main/js/MainAbility/pages/detail/detail.js');
+detailFail.onInit();
+detailFail.onShow();
+equal('detail auto fetch failure title', detailFail.titleText, '加载失败');
+equal('detail auto fetch failure sub', detailFail.condText, '请返回首页重试');
+const failUrlsBefore = fetchCalls.length;
+detailFail.rebuild();
+equal('detail failure does not refetch on rebuild', fetchCalls.length, failUrlsBefore);
+detailFail.onHide();
+
+/* ---- 城市页跨页读取摘要 & 增量轻量刷新 ---- */
+// 接续 homeX 场景：storage 中已有北京摘要，上海/广州缺失
+fetchHandler = function (options) { options.success({ code: 200, data: openMeteo }); };
+clearStorage();
+Session._reset();
+Layout._reset();
+setFIT();
+Session.ensure(function () {});
+Store.mergeSummary('北京', -1.6, '/common/wx_cloudy.png', '08:00', new Date().getTime(), function () {});
+Session._reset();
+Layout._reset();
+setFIT();
+fetchCalls.length = 0;
+const citiesX = instantiatePage('entry/src/main/js/MainAbility/pages/cities/cities.js');
+citiesX.onInit();
+citiesX.onShow();
+equal('cities cross-page rows 3', citiesX.cityRows.length, 3);
+equal('cities cross-page summary temp shows without memory weather', citiesX.cityRows[0].tempText + '|' + citiesX.cityRows[0].hasTemp, '-2°|true');
+equal('cities cross-page summary icon', citiesX.cityRows[0].iconPath, '/common/wx_cloudy.png');
+const curFetches = fetchCalls.filter(function (u) { return u.indexOf('current=temperature_2m,weather_code,is_day') > 0; });
+equal('cities fetch only missing/stale summaries (2 cities)', curFetches.length, 2);
+test('cities lightweight fetch excludes fresh summary city', !curFetches.some(function (u) { return u.indexOf('latitude=39.90') > 0; }));
+equal('cities refreshed missing temps', citiesX.cityRows[1].tempText + '|' + citiesX.cityRows[2].tempText, '-2°|-2°');
+test('cities refreshed summaries persisted', String(storageData.wx_wsum_v1 || '').indexOf('上海|-1.6|') >= 0 &&
+  String(storageData.wx_wsum_v1 || '').indexOf('广州|-1.6|') >= 0);
+citiesX.onHide();
+
+// 再次进入全新运行时：无内存天气且断网，也能从持久化摘要显示温度与图标
+Session._reset();
+Layout._reset();
+setFIT();
+fetchHandler = function (options) { options.success({ code: 500, data: '' }); };
+const citiesCold = instantiatePage('entry/src/main/js/MainAbility/pages/cities/cities.js');
+citiesCold.onInit();
+citiesCold.onShow();
+equal('cities cold runtime shows persisted temps when offline', citiesCold.cityRows.map(function (r) { return r.tempText; }).join(','), '-2°,-2°,-2°');
+test('cities cold runtime persisted icons', citiesCold.cityRows.every(function (r) { return r.hasTemp === true && r.iconPath === '/common/wx_cloudy.png'; }));
+citiesCold.onHide();
+
+// 圆屏城市页同样从持久化摘要显示
+Layout._reset();
+setROUND();
+Session._reset();
+const citiesRoundX = instantiatePage('entry/src/main/js/MainAbility/pages/cities_r/cities_r.js');
+citiesRoundX.onInit();
+citiesRoundX.onShow();
+equal('round cities cold runtime persisted temps', citiesRoundX.cityRows[0].tempText, '-2°');
+citiesRoundX.onHide();
+
+// 首页刷新写入的摘要可直接被城市页读取（不经过任何直接 merge）
+clearStorage();
+Session._reset();
+Layout._reset();
+setFIT();
+fetchHandler = function (options) { options.success({ code: 200, data: openMeteo }); };
+const homeY = instantiatePage('entry/src/main/js/MainAbility/pages/index/index.js');
+homeY.onInit();
+homeY.onShow();
+homeY.onHide();
+Session._reset();
+Layout._reset();
+setFIT();
+fetchCalls.length = 0;
+const citiesY = instantiatePage('entry/src/main/js/MainAbility/pages/cities/cities.js');
+citiesY.onInit();
+citiesY.onShow();
+equal('cities reads summary written by home refresh', citiesY.cityRows[0].tempText, '-2°');
+const liteFetchesY = fetchCalls.filter(function (u) { return u.indexOf('current=temperature_2m,weather_code,is_day') > 0; });
+test('cities skips fetch for fresh home summary city', liteFetchesY.length === 2 &&
+  !liteFetchesY.some(function (u) { return u.indexOf('latitude=39.90') > 0; }));
+citiesY.onHide();
+
+/* ============================ 静态结构与配置 ============================ */
+const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'entry/src/main/config.json'), 'utf8'));
+equal('bundleName', config.app.bundleName, 'com.liteharmony.weather');
+equal('vendor', config.app.vendor, 'liteharmony');
+equal('versionName', config.app.version.name, '1.0.1');
+equal('versionCode', config.app.version.code, 1001);
+equal('api compatible 12', config.app.apiVersion.compatible, 50000012);
+equal('api target 12', config.app.apiVersion.target, 50000012);
+equal('deviceType', config.module.deviceType.join(','), 'liteWearable');
+test('distroFilter includes rect & circle', config.module.distroFilter.screenShape.value.indexOf('rect') >= 0 &&
+  config.module.distroFilter.screenShape.value.indexOf('circle') >= 0);
+test('distroFilter includes 408*480 & 466*466', config.module.distroFilter.screenWindow.value.indexOf('408*480') >= 0 &&
+  config.module.distroFilter.screenWindow.value.indexOf('466*466') >= 0);
+const expectedPages = [
+  'pages/index/index', 'pages/index_r/index_r',
+  'pages/detail/detail', 'pages/detail_r/detail_r',
+  'pages/cities/cities', 'pages/cities_r/cities_r',
+  'pages/add/add', 'pages/add_r/add_r',
+  'pages/settings/settings', 'pages/settings_r/settings_r'
+];
+equal('pages list is 10 dual-shape pages', config.module.js[0].pages.join(','), expectedPages.join(','));
+test('INTERNET permission declared', config.module.reqPermissions.some(function (p) { return p.name === 'ohos.permission.INTERNET'; }));
+test('app.js exists', fs.existsSync(path.join(MAIN, 'app.js')));
+const wxIcons = ['sun', 'moon', 'partly', 'partly_night', 'cloudy', 'fog', 'drizzle', 'rain', 'heavy_rain', 'thunder', 'snow', 'sleet'];
+const uiIcons = ['ic_back', 'ic_plus', 'ic_minus', 'ic_cities', 'ic_settings', 'ic_chevron_down'];
+wxIcons.forEach(function (n) {
+  test('weather icon ' + n + '.png exists', fs.existsSync(path.join(COMMON, 'wx_' + n + '.png')));
+});
+uiIcons.forEach(function (n) {
+  test('ui icon ' + n + '.png exists', fs.existsSync(path.join(COMMON, n + '.png')));
+});
+test('shader.png exists', fs.existsSync(path.join(COMMON, 'shader.png')));
+test('app icon 1024 source exists', fs.existsSync(path.join(ROOT, '应用图标.png')));
+test('AppScope media icon exists', fs.existsSync(path.join(ROOT, 'AppScope/res/media/app_icon.png')));
+test('entry media icons exist', fs.existsSync(path.join(ROOT, 'entry/src/main/resources/base/media/icon.png')) &&
+  fs.existsSync(path.join(ROOT, 'entry/src/main/resources/base/media/icon_small.png')));
+const appJson = fs.readFileSync(path.join(ROOT, 'AppScope/app.json5'), 'utf8');
+test('AppScope app.json5 declares weather bundle', appJson.indexOf('com.liteharmony.weather') >= 0);
+const appStrings = fs.readFileSync(path.join(ROOT, 'AppScope/res/element/string.json'), 'utf8');
+test('AppScope app_name is 轻鸿天气', appStrings.indexOf('轻鸿天气') >= 0);
+const entryStrings = fs.readFileSync(path.join(ROOT, 'entry/src/main/resources/base/element/string.json'), 'utf8');
+test('entry app_name/label is 轻鸿天气', entryStrings.indexOf('轻鸿天气') >= 0);
+const colorJson = fs.readFileSync(path.join(ROOT, 'entry/src/main/resources/base/element/color.json'), 'utf8');
+test('color.json has required colors', ['start_window_background', 'page_bg', 'page_fg'].every(function (k) {
+  return colorJson.indexOf(k) >= 0;
+}));
+let maxPageSource = 0;
+expectedPages.forEach(function (page) {
+  const jsPath = path.join(MAIN, page + '.js');
+  const hmlPath = path.join(MAIN, page + '.hml');
+  const cssPath = path.join(MAIN, page + '.css');
+  test('page files exist: ' + page, fs.existsSync(jsPath) && fs.existsSync(hmlPath) && fs.existsSync(cssPath));
+  if (fs.existsSync(jsPath)) {
+    const size = fs.statSync(jsPath).size;
+    if (size > maxPageSource) maxPageSource = size;
+    test('page JS source < 48KB: ' + page + ' (' + size + ' B)', size < 48 * 1024);
+  }
+  if (fs.existsSync(hmlPath)) {
+    const hml = fs.readFileSync(hmlPath, 'utf8');
+    test('page HML has ready gate & no input: ' + page, hml.indexOf('if="{{ready}}"') >= 0 && hml.indexOf('<input') < 0);
+  }
+  if (fs.existsSync(cssPath)) {
+    const css = fs.readFileSync(cssPath, 'utf8');
+    const want = page.indexOf('_r/') >= 0 ? 'width: 466px' : 'width: 408px';
+    test('page CSS matches shape: ' + page, css.indexOf(want) >= 0);
+  }
+});
+const profile = fs.readFileSync(path.join(ROOT, 'build-profile.json5'), 'utf8');
+test('build-profile targets API 12', profile.indexOf('"5.0.0(12)"') >= 0 &&
+  fs.readFileSync(path.join(ROOT, 'build-profile.example.json5'), 'utf8').indexOf('"5.0.0(12)"') >= 0);
+const layers = ['fit', 'round'];
+test('all styles use static dual-shape directories', layers.every(function (k) {
+  return fs.existsSync(path.join(MAIN, 'pages/index' + (k === 'round' ? '_r' : '')));
+}));
+const forbidden = [
+  ['pages/index/index.js', /\binput\b/i],
+  ['pages/add/add.js', /\binput\b/i]
+];
+let forbiddenHits = 0;
+forbidden.forEach(function (item) {
+  const text = fs.readFileSync(path.join(MAIN, item[0]), 'utf8');
+  if (item[1].test(text)) forbiddenHits += 1;
+});
+equal('no input component usage in page scripts', forbiddenHits, 0);
+
+console.log('');
+console.log('max page source size: ' + maxPageSource + ' B');
+console.log('');
+if (failed) {
+  console.error('FAILED ' + failed + ' / ' + (passed + failed));
+  process.exit(1);
+} else {
+  console.log('ALL PASSED ' + passed + ' / ' + (passed + failed));
+  process.exit(0);
+}

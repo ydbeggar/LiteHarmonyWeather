@@ -1,0 +1,37 @@
+.root { background-color: #000000; width: 466px; height: 466px; }
+.stage { width: 466px; height: 466px; }
+.view { width: 466px; height: 466px; background-color: #000000; }
+
+/* 导航 */
+.nav-hot { background-color: transparent; left: 96px; top: 48px; width: 68px; height: 68px; }
+.nav-disc { background-color: rgba(255, 255, 255, 0.095); left: 5px; top: 5px; width: 58px; height: 58px; border-radius: 29px; }
+.nav-icon { left: 12px; top: 12px; width: 34px; height: 34px; }
+.nav-title { color: #FFFFFF; left: 133px; top: 52px; width: 200px; height: 40px; font-size: 28px; line-height: 40px; text-align: center; }
+.nav-city { color: #8C8C8C; left: 133px; top: 92px; width: 200px; height: 26px; font-size: 18px; line-height: 26px; text-align: center; }
+
+.detail-swiper { left: 0px; top: 0px; width: 466px; height: 466px; }
+.detail-page { width: 466px; height: 466px; background-color: #000000; }
+
+/* 第 1 页：概况 */
+.hero-icon { left: 86px; top: 126px; width: 92px; height: 92px; }
+.hero-cond { color: #FFFFFF; left: 180px; top: 124px; width: 206px; height: 36px; font-size: 28px; line-height: 36px; }
+.hero-range { color: #FFFFFF; left: 180px; top: 162px; width: 212px; height: 32px; font-size: 22px; line-height: 32px; }
+.hero-pop { color: #B3B3B8; left: 180px; top: 194px; width: 200px; height: 28px; font-size: 20px; line-height: 28px; }
+
+.metric-row { left: 83px; width: 292px; height: 25px; background-color: transparent; }
+.metric-label { color: #8C8C8C; left: 0px; top: 1px; width: 112px; height: 24px; font-size: 19px; line-height: 24px; text-align: left; }
+.metric-value { color: #FFFFFF; left: 108px; top: 0px; width: 180px; height: 24px; font-size: 20px; line-height: 24px; text-align: right; }
+
+/* 第 2 页：逐时 */
+.hour-head { color: #B3B3B8; left: 95px; top: 122px; width: 276px; height: 26px; font-size: 20px; line-height: 26px; }
+.hour-row { left: 88px; width: 290px; height: 30px; background-color: transparent; }
+.hour-time { color: #B3B3B8; left: 0px; top: 3px; width: 48px; height: 24px; font-size: 18px; line-height: 24px; }
+.hour-icon { left: 54px; top: 1px; width: 28px; height: 28px; }
+.hour-cond { color: #FFFFFF; left: 90px; top: 3px; width: 86px; height: 24px; font-size: 19px; line-height: 24px; }
+.hour-pop { color: #3CD3FE; left: 176px; top: 3px; width: 46px; height: 24px; font-size: 18px; line-height: 24px; text-align: right; }
+.hour-temp { color: #FFFFFF; left: 230px; top: 1px; width: 52px; height: 28px; font-size: 22px; line-height: 28px; text-align: right; }
+.sun-text { color: #B3B3B8; left: 83px; top: 394px; width: 300px; height: 26px; font-size: 19px; line-height: 26px; text-align: center; }
+
+/* 翻页点 */
+.dot1 { left: 220px; top: 424px; width: 8px; height: 8px; border-radius: 4px; }
+.dot2 { left: 246px; top: 424px; width: 8px; height: 8px; border-radius: 4px; }

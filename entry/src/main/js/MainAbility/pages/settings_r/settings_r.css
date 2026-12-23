@@ -1,0 +1,29 @@
+.root { background-color: #000000; width: 466px; height: 466px; }
+.stage { width: 466px; height: 466px; }
+.view { width: 466px; height: 466px; background-color: #000000; }
+
+/* 导航 */
+.corner-hot { background-color: transparent; width: 68px; height: 68px; }
+.back-button { left: 96px; top: 52px; }
+.corner-disc { background-color: rgba(255, 255, 255, 0.095); left: 5px; top: 5px; width: 58px; height: 58px; border-radius: 29px; }
+.corner-icon { left: 12px; top: 12px; width: 34px; height: 34px; }
+.nav-title { color: #FFFFFF; left: 133px; top: 58px; width: 200px; height: 44px; font-size: 28px; line-height: 44px; text-align: center; }
+
+/* 选项 */
+.group-label { color: #FFFFFF; left: 93px; width: 112px; height: 28px; font-size: 22px; line-height: 28px; }
+.unit-label { top: 116px; }
+.keep-label { top: 184px; }
+.seg { width: 62px; height: 40px; border-radius: 20px; }
+.seg-text { left: 0px; top: 7px; width: 62px; height: 26px; font-size: 18px; line-height: 26px; text-align: center; }
+.c-btn { left: 212px; top: 110px; }
+.f-btn { left: 282px; top: 110px; }
+.on-btn { left: 212px; top: 178px; }
+.off-btn { left: 282px; top: 178px; }
+
+/* 版本与声明 */
+.version-text { color: #B3B3B8; left: 133px; top: 248px; width: 200px; height: 24px; font-size: 17px; line-height: 24px; text-align: center; }
+.author-text { color: #8C8C8C; left: 133px; top: 274px; width: 200px; height: 24px; font-size: 17px; line-height: 24px; text-align: center; }
+.decl-text { color: #8C8C8C; left: 113px; width: 240px; height: 22px; font-size: 16px; line-height: 22px; text-align: center; }
+.decl1 { top: 302px; }
+.decl2 { top: 324px; }
+.decl3 { top: 346px; }

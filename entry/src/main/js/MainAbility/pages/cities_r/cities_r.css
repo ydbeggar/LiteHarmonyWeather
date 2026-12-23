@@ -1,0 +1,40 @@
+.root { background-color: #000000; width: 466px; height: 466px; }
+.stage { width: 466px; height: 466px; }
+.view { width: 466px; height: 466px; background-color: #000000; }
+
+/* 导航 */
+.corner-hot { background-color: transparent; width: 68px; height: 68px; }
+.back-button { left: 96px; top: 52px; }
+.add-button { left: 302px; top: 52px; }
+.corner-disc { background-color: rgba(255, 255, 255, 0.095); left: 5px; top: 5px; width: 58px; height: 58px; border-radius: 29px; }
+.corner-icon { left: 12px; top: 12px; width: 34px; height: 34px; }
+.nav-title { color: #FFFFFF; left: 133px; top: 58px; width: 200px; height: 44px; font-size: 28px; line-height: 44px; text-align: center; }
+
+/* 列表 */
+.city-list { background-color: transparent; left: 73px; top: 124px; width: 320px; height: 266px; }
+.city-item { background-color: transparent; width: 320px; height: 88px; }
+.city-card { width: 320px; height: 82px; border-radius: 20px; }
+.city-main { background-color: transparent; left: 0px; top: 0px; width: 250px; height: 82px; }
+.city-name { left: 16px; top: 6px; width: 132px; height: 34px; font-size: 24px; line-height: 34px; }
+.city-sub { color: #8C8C8C; left: 16px; top: 42px; width: 150px; height: 26px; font-size: 18px; line-height: 26px; }
+.city-temp { color: #FFFFFF; left: 140px; top: 8px; width: 64px; height: 34px; font-size: 24px; line-height: 34px; text-align: right; }
+.city-icon { left: 208px; top: 21px; width: 36px; height: 36px; }
+.del-hot { background-color: transparent; left: 250px; top: 7px; width: 68px; height: 68px; }
+.del-disc { background-color: rgba(255, 66, 69, 0.24); left: 8px; top: 8px; width: 52px; height: 52px; border-radius: 26px; }
+.del-icon { left: 14px; top: 14px; width: 24px; height: 24px; }
+.list-tail-item { background-color: transparent; width: 320px; height: 80px; }
+.list-tail { background-color: transparent; width: 320px; height: 80px; }
+
+/* 删除确认 */
+.confirm-mask { left: 0px; top: 0px; width: 466px; height: 466px; }
+.confirm-bg { background-color: #000000; left: 0px; top: 0px; width: 466px; height: 466px; }
+.confirm-title { color: #FFFFFF; left: 133px; top: 132px; width: 200px; height: 40px; font-size: 28px; line-height: 40px; text-align: center; }
+.confirm-sub { color: #B3B3B8; left: 83px; top: 176px; width: 300px; height: 30px; font-size: 21px; line-height: 30px; text-align: center; }
+.confirm-btn { width: 240px; height: 64px; border-radius: 32px; }
+.cancel-btn { background-color: #2C2C2E; left: 113px; top: 236px; }
+.delete-btn { background-color: #FF4245; left: 113px; top: 312px; }
+.confirm-btn-text { color: #FFFFFF; left: 0px; top: 16px; width: 240px; height: 32px; font-size: 24px; line-height: 32px; text-align: center; }
+
+/* 轻提示 */
+.toast { background-color: #2C2C2E; left: 133px; top: 392px; width: 200px; height: 44px; border-radius: 22px; }
+.toast-text { color: #FFFFFF; left: 0px; top: 8px; width: 200px; height: 28px; font-size: 20px; line-height: 28px; text-align: center; }

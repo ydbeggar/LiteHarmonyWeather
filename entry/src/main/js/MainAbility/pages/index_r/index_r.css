@@ -1,0 +1,40 @@
+.root { background-color: #000000; width: 466px; height: 466px; }
+.stage { width: 466px; height: 466px; }
+.view { width: 466px; height: 466px; background-color: #000000; }
+
+/* 顶栏 */
+.title-hot { background-color: transparent; left: 133px; top: 22px; width: 200px; height: 56px; }
+.city-title { color: #FFFFFF; left: 0px; top: 4px; width: 200px; height: 44px; font-size: 32px; line-height: 44px; text-align: center; }
+.corner-hot { background-color: transparent; width: 68px; height: 68px; }
+.city-button { left: 72px; top: 74px; }
+.settings-button { left: 326px; top: 74px; }
+.corner-disc { background-color: rgba(255, 255, 255, 0.095); left: 5px; top: 5px; width: 58px; height: 58px; border-radius: 29px; }
+.corner-icon { left: 12px; top: 12px; width: 34px; height: 34px; }
+
+/* 当前天气主区 */
+.hero-icon { left: 270px; top: 138px; width: 84px; height: 84px; }
+.hero-temp { color: #FFFFFF; left: 92px; top: 132px; width: 176px; height: 84px; font-size: 70px; line-height: 84px; }
+.hero-cond { color: #FFFFFF; left: 94px; top: 210px; width: 170px; height: 32px; font-size: 26px; line-height: 32px; }
+.hero-meta { color: #B3B3B8; left: 94px; top: 242px; width: 190px; height: 26px; font-size: 19px; line-height: 26px; }
+.status-hot { background-color: transparent; left: 250px; top: 228px; width: 136px; height: 34px; }
+.status-text { color: #8C8C8C; left: 0px; top: 3px; width: 136px; height: 26px; font-size: 18px; line-height: 26px; text-align: right; }
+
+/* 7 日预报列表 */
+.day-list { background-color: transparent; left: 73px; top: 270px; width: 320px; height: 158px; }
+.shader { left: 0px; top: 390px; width: 466px; height: 48px; }
+.day-item { background-color: transparent; width: 320px; height: 62px; }
+.day-card { background-color: #1C1C1E; width: 320px; height: 56px; border-radius: 18px; }
+.day-name { color: #FFFFFF; left: 14px; top: 2px; width: 66px; height: 26px; font-size: 22px; line-height: 26px; }
+.day-date { color: #8C8C8C; left: 14px; top: 28px; width: 66px; height: 22px; font-size: 18px; line-height: 22px; }
+.day-icon { left: 86px; top: 8px; width: 40px; height: 40px; }
+.day-cond { color: #B3B3B8; left: 132px; top: 14px; width: 80px; height: 28px; font-size: 20px; line-height: 28px; }
+.day-temp { color: #FFFFFF; left: 212px; top: 12px; width: 96px; height: 32px; font-size: 22px; line-height: 32px; text-align: right; }
+.list-tail-item { background-color: transparent; width: 320px; height: 80px; }
+.list-tail { background-color: transparent; width: 320px; height: 80px; }
+
+/* 加载 / 失败 */
+.state-box { background-color: transparent; left: 73px; top: 276px; width: 320px; height: 150px; }
+.state-title { color: #FFFFFF; left: 0px; top: 0px; width: 320px; height: 34px; font-size: 26px; line-height: 34px; text-align: center; }
+.state-sub { color: #B3B3B8; left: 0px; top: 40px; width: 320px; height: 28px; font-size: 20px; line-height: 28px; text-align: center; }
+.retry-button { background-color: #0091FF; left: 60px; top: 86px; width: 200px; height: 62px; border-radius: 31px; }
+.retry-text { color: #FFFFFF; left: 0px; top: 15px; width: 200px; height: 32px; font-size: 26px; line-height: 32px; text-align: center; }

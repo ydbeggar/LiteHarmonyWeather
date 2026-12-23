@@ -1,0 +1,38 @@
+<stack class="root" onswipe="onSwipe" ontouchstart="onTouchStart" ontouchend="onTouchEnd">
+    <stack class="stage" if="{{ready}}">
+        <div class="view"></div>
+
+        <!-- 导航 -->
+        <stack class="corner-hot back-button" onclick="onBack">
+            <stack class="corner-disc">
+                <image class="corner-icon" src="/common/ic_back.png"></image>
+            </stack>
+        </stack>
+        <text class="nav-title">设置</text>
+
+        <!-- 温度单位 -->
+        <text class="group-label unit-label">温度单位</text>
+        <stack class="seg c-btn" style="background-color: {{cBg}};" onclick="onUnitC">
+            <text class="seg-text" style="color: {{cColor}};">°C</text>
+        </stack>
+        <stack class="seg f-btn" style="background-color: {{fBg}};" onclick="onUnitF">
+            <text class="seg-text" style="color: {{fColor}};">°F</text>
+        </stack>
+
+        <!-- 屏幕常亮 -->
+        <text class="group-label keep-label">屏幕常亮</text>
+        <stack class="seg on-btn" style="background-color: {{onBg}};" onclick="onKeepOn">
+            <text class="seg-text" style="color: {{onColor}};">开</text>
+        </stack>
+        <stack class="seg off-btn" style="background-color: {{offBg}};" onclick="onKeepOff">
+            <text class="seg-text" style="color: {{offColor}};">关</text>
+        </stack>
+
+        <!-- 版本与声明 -->
+        <text class="version-text">{{versionText}}</text>
+        <text class="author-text">作者：豚鼠</text>
+        <text class="decl-text decl1">天气数据来自 Open-Meteo</text>
+        <text class="decl-text decl2">数据可能有延迟，仅供参考</text>
+        <text class="decl-text decl3">不构成出行或安全建议</text>
+    </stack>
+</stack>

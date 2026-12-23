@@ -1,0 +1,18 @@
+# 本机签名与构建产物
+build-profile.json5
+.sign/
+dist/
+file_system/
+.cache/
+.hvigor/
+.idea/
+entry/build/
+entry/.preview/
+local.properties
+oh_modules/
+node_modules/
+*.hap
+*.app
+*.p7b
+*.cer
+*.log

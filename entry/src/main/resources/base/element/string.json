@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "MainAbility_desc",
+      "value": "轻鸿天气"
+    },
+    {
+      "name": "MainAbility_label",
+      "value": "轻鸿天气"
+    },
+    {
+      "name": "app_name",
+      "value": "轻鸿天气"
+    },
+    {
+      "name": "app_desc",
+      "value": "全国城市多日天气预报与详细天气信息"
+    },
+    {
+      "name": "reqPermissions",
+      "value": "获取全国城市天气预报"
+    }
+  ]
+}

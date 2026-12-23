@@ -1,0 +1,59 @@
+<stack class="root" onswipe="onSwipe" ontouchstart="onTouchStart" ontouchend="onTouchEnd">
+    <stack class="stage" if="{{ready}}">
+        <div class="view"></div>
+
+        <!-- 导航 -->
+        <stack class="corner-hot back-button" onclick="onBack">
+            <stack class="corner-disc">
+                <image class="corner-icon" src="/common/ic_back.png"></image>
+            </stack>
+        </stack>
+        <text class="nav-title">城市</text>
+        <stack class="corner-hot add-button" onclick="onAdd">
+            <stack class="corner-disc">
+                <image class="corner-icon" src="/common/ic_plus.png"></image>
+            </stack>
+        </stack>
+
+        <!-- 城市列表 -->
+        <list class="city-list" ref="citiesList" if="{{hasRows}}">
+            <list-item class="city-item" for="{{(index, item) in cityRows}}">
+                <stack class="city-card" style="background-color: {{item.cardBg}};">
+                    <stack class="city-main" onclick="onCityTap(index)">
+                        <text class="city-name" style="color: {{item.nameColor}};">{{item.name}}</text>
+                        <text class="city-sub">{{item.subText}}</text>
+                        <text class="city-temp">{{item.tempText}}</text>
+                        <image class="city-icon" src="{{item.iconPath}}" if="{{item.hasTemp}}"></image>
+                    </stack>
+                    <stack class="del-hot" onclick="onDeleteTap(index)">
+                        <stack class="del-disc">
+                            <image class="del-icon" src="/common/ic_minus.png"></image>
+                        </stack>
+                    </stack>
+                </stack>
+            </list-item>
+            <list-item class="list-tail-item">
+                <div class="list-tail"></div>
+            </list-item>
+        </list>
+        <image class="shader" src="/common/shader.png" if="{{hasRows}}"></image>
+
+        <!-- 删除确认 -->
+        <stack class="confirm-mask" if="{{showConfirm}}">
+            <div class="confirm-bg"></div>
+            <text class="confirm-title">删除城市</text>
+            <text class="confirm-sub">确定删除「{{confirmName}}」？</text>
+            <stack class="confirm-btn cancel-btn" onclick="onConfirmCancel">
+                <text class="confirm-btn-text">取消</text>
+            </stack>
+            <stack class="confirm-btn delete-btn" onclick="onConfirmDelete">
+                <text class="confirm-btn-text">删除</text>
+            </stack>
+        </stack>
+
+        <!-- 轻提示 -->
+        <stack class="toast" if="{{showToast}}">
+            <text class="toast-text">{{toastText}}</text>
+        </stack>
+    </stack>
+</stack>

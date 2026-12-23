@@ -1,0 +1,8 @@
+{
+  "modelVersion": "5.0.0",
+  "description": "轻鸿天气 —— watchOS 风格的多日天气与城市管理应用（LiteWearable，API 12 基线）",
+  "dependencies": {
+  },
+  "devDependencies": {
+  }
+}

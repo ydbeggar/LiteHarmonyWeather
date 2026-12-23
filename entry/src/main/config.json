@@ -1,0 +1,84 @@
+{
+  "app": {
+    "bundleName": "com.liteharmony.weather",
+    "vendor": "liteharmony",
+    "version": {
+      "code": 1001,
+      "name": "1.0.1"
+    },
+    "apiVersion": {
+      "compatible": 50000012,
+      "target": 50000012,
+      "releaseType": "Release"
+    }
+  },
+  "deviceConfig": {
+    "default": {}
+  },
+  "module": {
+    "deviceType": [
+      "liteWearable"
+    ],
+    "distro": {
+      "deliveryWithInstall": true,
+      "moduleName": "entry",
+      "moduleType": "entry"
+    },
+    "distroFilter": {
+      "screenShape": {
+        "policy": "include",
+        "value": [
+          "rect",
+          "circle"
+        ]
+      },
+      "screenWindow": {
+        "policy": "include",
+        "value": [
+          "408*480",
+          "466*466"
+        ]
+      }
+    },
+    "abilities": [
+      {
+        "name": ".MainAbility",
+        "srcLanguage": "js",
+        "srcPath": "MainAbility",
+        "icon": "$media:icon",
+        "description": "$string:app_desc",
+        "label": "$string:app_name",
+        "type": "page"
+      }
+    ],
+    "js": [
+      {
+        "name": ".MainAbility",
+        "pages": [
+          "pages/index/index",
+          "pages/index_r/index_r",
+          "pages/detail/detail",
+          "pages/detail_r/detail_r",
+          "pages/cities/cities",
+          "pages/cities_r/cities_r",
+          "pages/add/add",
+          "pages/add_r/add_r",
+          "pages/settings/settings",
+          "pages/settings_r/settings_r"
+        ]
+      }
+    ],
+    "reqPermissions": [
+      {
+        "name": "ohos.permission.INTERNET",
+        "reason": "$string:reqPermissions",
+        "usedScene": {
+          "ability": [
+            "MainAbility"
+          ],
+          "when": "always"
+        }
+      }
+    ]
+  }
+}

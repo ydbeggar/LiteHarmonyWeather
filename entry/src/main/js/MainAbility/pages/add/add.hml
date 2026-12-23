@@ -1,0 +1,74 @@
+<stack class="root" onswipe="onSwipe" ontouchstart="onTouchStart" ontouchend="onTouchEnd">
+    <stack class="stage" if="{{ready}}">
+        <div class="view"></div>
+
+        <!-- 导航 -->
+        <stack class="corner-hot back-button" onclick="onBack">
+            <stack class="corner-disc">
+                <image class="corner-icon" src="/common/ic_back.png"></image>
+            </stack>
+        </stack>
+        <text class="nav-title">添加城市</text>
+
+        <!-- 首字母筛选胶囊 -->
+        <stack class="filter-hot" onclick="onFilterTap">
+            <stack class="filter-pill">
+                <text class="filter-label">首字母</text>
+                <text class="filter-value">{{filterLabel}}</text>
+                <image class="filter-arrow" src="/common/ic_chevron_down.png"></image>
+            </stack>
+        </stack>
+        <text class="section-text">{{sectionText}}</text>
+
+        <!-- 城市列表 -->
+        <list class="add-list" ref="addList" if="{{hasRows}}">
+            <list-item class="add-item" for="{{(index, item) in cityRows}}">
+                <stack class="add-card" onclick="onCityTap(index)">
+                    <text class="add-name">{{item.name}}</text>
+                    <text class="add-sub">{{item.subText}}</text>
+                    <text class="add-status" style="color: {{item.statusColor}};">{{item.statusText}}</text>
+                </stack>
+            </list-item>
+            <list-item class="list-tail-item">
+                <div class="list-tail"></div>
+            </list-item>
+        </list>
+        <image class="shader" src="/common/shader.png" if="{{hasRows}}"></image>
+
+        <!-- 首字母选择覆盖层 -->
+        <stack class="letters-mask" if="{{showLetters}}">
+            <div class="letters-bg"></div>
+            <stack class="corner-hot back-button" onclick="onLettersClose">
+                <stack class="corner-disc">
+                    <image class="corner-icon" src="/common/ic_back.png"></image>
+                </stack>
+            </stack>
+            <text class="letters-title">选择首字母</text>
+            <swiper class="letter-swiper" loop="false" duration="180" indicator="false" index="{{letterPage}}" onchange="onLetterChange">
+                <stack class="letter-page">
+                    <stack class="letter-cell" for="{{(ci, cell) in letterPage0}}" style="left: {{cell.left}}px; top: {{cell.top}}px; background-color: {{cell.bg}};" onclick="onLetterTap(0, ci)">
+                        <text class="letter-text">{{cell.label}}</text>
+                    </stack>
+                </stack>
+                <stack class="letter-page">
+                    <stack class="letter-cell" for="{{(ci, cell) in letterPage1}}" style="left: {{cell.left}}px; top: {{cell.top}}px; background-color: {{cell.bg}};" onclick="onLetterTap(1, ci)">
+                        <text class="letter-text">{{cell.label}}</text>
+                    </stack>
+                </stack>
+                <stack class="letter-page">
+                    <stack class="letter-cell" for="{{(ci, cell) in letterPage2}}" style="left: {{cell.left}}px; top: {{cell.top}}px; background-color: {{cell.bg}};" onclick="onLetterTap(2, ci)">
+                        <text class="letter-text">{{cell.label}}</text>
+                    </stack>
+                </stack>
+            </swiper>
+            <div class="ldot1" style="background-color: {{ldot1Bg}};"></div>
+            <div class="ldot2" style="background-color: {{ldot2Bg}};"></div>
+            <div class="ldot3" style="background-color: {{ldot3Bg}};"></div>
+        </stack>
+
+        <!-- 轻提示 -->
+        <stack class="toast" if="{{showToast}}">
+            <text class="toast-text">{{toastText}}</text>
+        </stack>
+    </stack>
+</stack>

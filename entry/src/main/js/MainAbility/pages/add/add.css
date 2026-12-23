@@ -1,0 +1,45 @@
+.root { background-color: #000000; width: 408px; height: 480px; }
+.stage { width: 408px; height: 480px; }
+.view { width: 408px; height: 480px; background-color: #000000; }
+
+/* 顶部角落按钮 */
+.corner-hot { background-color: transparent; width: 84px; height: 84px; }
+.back-button { left: 21px; top: 15px; }
+.corner-disc { background-color: rgba(255, 255, 255, 0.095); left: 7px; top: 7px; width: 70px; height: 70px; border-radius: 35px; }
+.corner-icon { left: 15px; top: 15px; width: 40px; height: 40px; }
+.nav-title { color: #FFFFFF; left: 94px; top: 36px; width: 220px; height: 44px; font-size: 34px; line-height: 44px; text-align: center; }
+
+/* 首字母筛选 */
+.filter-hot { background-color: transparent; left: 28px; top: 84px; width: 352px; height: 60px; }
+.filter-pill { background-color: #1C1C1E; left: 0px; top: 0px; width: 352px; height: 56px; border-radius: 28px; }
+.filter-label { color: #8C8C8C; left: 24px; top: 14px; width: 84px; height: 28px; font-size: 22px; line-height: 28px; }
+.filter-value { color: #0091FF; left: 118px; top: 10px; width: 160px; height: 36px; font-size: 28px; line-height: 36px; }
+.filter-arrow { left: 306px; top: 15px; width: 26px; height: 26px; }
+.section-text { color: #8C8C8C; left: 30px; top: 148px; width: 350px; height: 26px; font-size: 22px; line-height: 26px; }
+
+/* 城市列表 */
+.add-list { background-color: transparent; left: 16px; top: 178px; width: 376px; height: 252px; }
+.add-item { background-color: transparent; width: 376px; height: 78px; }
+.add-card { background-color: #1C1C1E; width: 376px; height: 72px; border-radius: 20px; }
+.add-name { color: #FFFFFF; left: 20px; top: 7px; width: 190px; height: 36px; font-size: 28px; line-height: 36px; }
+.add-sub { color: #8C8C8C; left: 20px; top: 42px; width: 240px; height: 26px; font-size: 20px; line-height: 26px; }
+.add-status { left: 268px; top: 20px; width: 88px; height: 32px; font-size: 24px; line-height: 32px; text-align: right; }
+.list-tail-item { background-color: transparent; width: 376px; height: 96px; }
+.list-tail { background-color: transparent; width: 376px; height: 96px; }
+.shader { pointer-events: none; left: 0px; top: 390px; width: 408px; height: 48px; }
+
+/* 首字母覆盖层 */
+.letters-mask { left: 0px; top: 0px; width: 408px; height: 480px; }
+.letters-bg { background-color: #000000; left: 0px; top: 0px; width: 408px; height: 480px; }
+.letters-title { color: #FFFFFF; left: 94px; top: 34px; width: 220px; height: 44px; font-size: 32px; line-height: 44px; text-align: center; }
+.letter-swiper { left: 0px; top: 96px; width: 408px; height: 296px; }
+.letter-page { width: 408px; height: 296px; background-color: #000000; }
+.letter-cell { width: 104px; height: 84px; border-radius: 24px; }
+.letter-text { color: #FFFFFF; left: 0px; top: 20px; width: 104px; height: 44px; font-size: 34px; line-height: 44px; text-align: center; }
+.ldot1 { left: 176px; top: 408px; width: 8px; height: 8px; border-radius: 4px; }
+.ldot2 { left: 200px; top: 408px; width: 8px; height: 8px; border-radius: 4px; }
+.ldot3 { left: 224px; top: 408px; width: 8px; height: 8px; border-radius: 4px; }
+
+/* 轻提示 */
+.toast { background-color: #2C2C2E; left: 64px; top: 406px; width: 280px; height: 52px; border-radius: 26px; }
+.toast-text { color: #FFFFFF; left: 0px; top: 11px; width: 280px; height: 30px; font-size: 22px; line-height: 30px; text-align: center; }
