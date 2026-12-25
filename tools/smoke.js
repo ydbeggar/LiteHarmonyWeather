@@ -137,7 +137,33 @@ function equal(name, actual, expected) {
 }
 
 const openMeteo = fs.readFileSync(path.join(FIXTURES, '_open_meteo_beijing.json'), 'utf8');
+const openMeteoV102 = fs.readFileSync(path.join(FIXTURES, '_open_meteo_beijing_v102.json'), 'utf8');
 const fixtureData = Weather.parse(openMeteo);
+
+// 模拟 Open-Meteo 多坐标批量 current 响应（数组顺序与坐标一一对应）
+function batchFetchHandler(options) {
+  const m = options.url.match(/[?&]latitude=([^&]+)/);
+  if (m && m[1].indexOf(',') >= 0) {
+    const n = m[1].split(',').length;
+    const arr = [];
+    for (let i = 0; i < n; i += 1) {
+      arr.push({ current: { temperature_2m: -1.6, weather_code: 3, is_day: 0 } });
+    }
+    options.success({ code: 200, data: JSON.stringify(arr) });
+  } else {
+    options.success({ code: 200, data: openMeteo });
+  }
+}
+
+// 将持久化完整预报缓存的时间戳改为指定毫秒前，用于验证过期后台刷新
+function ageWeatherCache(msAgo) {
+  const raw = String(storageData.wx_wcache_v1 || '');
+  const parts = raw.split(';');
+  const top = parts[0].split('|');
+  top[2] = String(new Date().getTime() - msAgo);
+  parts[0] = top.join('|');
+  storageData.wx_wcache_v1 = parts.join(';');
+}
 
 /* ============================ 天气数据层 ============================ */
 test('fixture parses ok', !!fixtureData && fixtureData.ok === true);
@@ -244,6 +270,64 @@ test('weather URL carries current/hourly/daily', wxUrl.indexOf('current=') > 0 &
 equal('parse invalid json is null', Weather.parse('not json'), null);
 equal('parse empty object is null', Weather.parse('{}'), null);
 equal('parse no daily is null', Weather.parse('{"current":{"temperature_2m":1}}'), null);
+
+/* ---- v1.0.2 低 fetch 性能优化：精简请求 / daily 聚合 / 缓存 / 批量 current ---- */
+const fixtureV102 = Weather.parse(openMeteoV102);
+test('v102 fixture parses ok', !!fixtureV102 && fixtureV102.ok === true);
+equal('v102 current temp', fixtureV102.current.temp, -9.6);
+equal('v102 current humidity', fixtureV102.current.humidity, 27);
+equal('v102 current text/icon', fixtureV102.current.text + '|' + fixtureV102.current.iconPath, '晴|/common/wx_moon.png');
+equal('v102 days count', fixtureV102.days.length, 7);
+equal('v102 day0 date/text', fixtureV102.days[0].date + '|' + fixtureV102.days[0].text, '2026-12-25|阴');
+equal('v102 day0 tmax/tmin', fixtureV102.days[0].tmax + '|' + fixtureV102.days[0].tmin, '-0.9|-9.7');
+equal('v102 day0 daily humidity range', fixtureV102.days[0].humMin + '~' + fixtureV102.days[0].humMax, '19~38');
+equal('v102 day0 daily pressure', fixtureV102.days[0].pressure, 1032);
+equal('v102 day0 daily wind avg/max/dir', fixtureV102.days[0].windAvg + '|' + fixtureV102.days[0].windMax + '|' + fixtureV102.days[0].windDirName, '15|23|西北风');
+equal('v102 day0 uv', fixtureV102.days[0].uv, 2.35);
+equal('v102 day0 sunrise/sunset', fixtureV102.days[0].sunrise + '|' + fixtureV102.days[0].sunset, '07:34|16:54');
+equal('v102 hourly_3 hours count', fixtureV102.days.every(function (d) { return d.hours.length === 8; }), true);
+equal('v102 day0 hour0/7 time', fixtureV102.days[0].hours[0].time + '|' + fixtureV102.days[0].hours[7].time, '00:00|21:00');
+equal('v102 day1 hour0 date alignment', fixtureV102.days[1].hours[0].time + '|' + fixtureV102.days[1].hours[0].temp, '00:00|-9.7');
+equal('v102 day1 last hour exists', fixtureV102.days[6].hours.length, 8);
+
+const wxUrlV102 = Weather.buildUrl({ lat: 39.9, lng: 116.41 });
+test('v102 URL uses hourly_3', wxUrlV102.indexOf('temporal_resolution=hourly_3') > 0);
+test('v102 URL hourly has only 3 needed fields', wxUrlV102.indexOf('&hourly=temperature_2m,weather_code,precipitation_probability&') > 0);
+test('v102 URL daily requests aggregates', wxUrlV102.indexOf('relative_humidity_2m_max') > 0 &&
+  wxUrlV102.indexOf('relative_humidity_2m_min') > 0 && wxUrlV102.indexOf('surface_pressure_mean') > 0 &&
+  wxUrlV102.indexOf('wind_speed_10m_mean') > 0 && wxUrlV102.indexOf('wind_direction_10m_dominant') > 0);
+test('v102 fixture stays below 7KB single-packet limit', openMeteoV102.length < 7 * 1024);
+
+const cacheRaw = Weather.encodeCache('北京', fixtureData, 1234567890);
+test('cache encoded compact (<3KB)', cacheRaw.length > 0 && cacheRaw.length < 3000);
+const cacheDecoded = Weather.decodeCache(cacheRaw);
+test('cache roundtrip city & ts', !!cacheDecoded && cacheDecoded.city === '北京' && cacheDecoded.ts === 1234567890);
+equal('cache roundtrip full data equal', JSON.stringify(cacheDecoded.data),
+  JSON.stringify({ ok: true, current: fixtureData.current, days: fixtureData.days, updatedAt: fixtureData.updatedAt }));
+test('cache rejects invalid', Weather.decodeCache('') === null && Weather.decodeCache('bad') === null &&
+  Weather.decodeCache('2|x|0|00:00|t|1|2|3|1|0|3|1000|1|0') === null);
+
+const shCity = Cities.find('上海');
+const gzCity = Cities.find('广州');
+const batchUrl = Weather.buildBatchCurrentUrl([shCity, gzCity]);
+test('batch current URL joins coords', batchUrl.indexOf('latitude=31.23,23.13') > 0 &&
+  batchUrl.indexOf('longitude=121.47,113.28') > 0 && batchUrl.indexOf('current=temperature_2m,weather_code,is_day') > 0 &&
+  batchUrl.indexOf('hourly=') < 0 && batchUrl.indexOf('daily=') < 0);
+equal('batch single city falls back to current URL', Weather.buildBatchCurrentUrl([shCity]), Weather.buildCurrentUrl(shCity));
+
+const batchText = JSON.stringify([
+  { current: { temperature_2m: 5.4, weather_code: 1, is_day: 1 } },
+  { current: { temperature_2m: -2, weather_code: 3, is_day: 0 } }
+]);
+const batchParsed = Weather.parseCurrentBatch(batchText, 2);
+test('parseCurrentBatch maps by order', batchParsed.length === 2 && batchParsed[0].temp === 5.4 &&
+  batchParsed[0].iconPath === '/common/wx_partly.png' && batchParsed[1].temp === -2 &&
+  batchParsed[1].iconPath === '/common/wx_cloudy.png');
+const singleParsed = Weather.parseCurrentBatch(openMeteo, 1);
+test('parseCurrentBatch accepts single object', singleParsed.length === 1 && singleParsed[0].temp === -1.6);
+equal('parseCurrentBatch bad json', Weather.parseCurrentBatch('bad', 2), null);
+const shortBatch = Weather.parseCurrentBatch('[{"current":{}}]', 2);
+test('parseCurrentBatch short/invalid items safe', shortBatch.length === 1 && shortBatch[0] === null);
 
 /* ============================ 城市数据库 ============================ */
 const allCities = Cities.all();
@@ -711,7 +795,7 @@ mocks['@system.router'].history.length = 0;
 const settings = instantiatePage('entry/src/main/js/MainAbility/pages/settings/settings.js');
 settings.onInit();
 settings.onShow();
-equal('settings version line', settings.versionText, '轻鸿天气 v1.0.1 (1001)');
+equal('settings version line', settings.versionText, '轻鸿天气 v1.0.2 (1002)');
 equal('settings default unit c selected', settings.cBg + '|' + settings.fBg, '#0091FF|#1C1C1E');
 equal('settings default keepOn selected', settings.onBg + '|' + settings.offBg, '#0091FF|#1C1C1E');
 test('settings show applies keep-screen-on', brightnessMock.keep === true);
@@ -824,7 +908,7 @@ citiesR.onHide();
 const settingsR = instantiatePage('entry/src/main/js/MainAbility/pages/settings_r/settings_r.js');
 settingsR.onInit();
 settingsR.onShow();
-equal('round settings version', settingsR.versionText, '轻鸿天气 v1.0.1 (1001)');
+equal('round settings version', settingsR.versionText, '轻鸿天气 v1.0.2 (1002)');
 settingsR.onUnitF();
 equal('round settings unit F sync', settingsR.fBg, '#0091FF');
 settingsR.onUnitC();
@@ -874,6 +958,8 @@ const homeX = instantiatePage('entry/src/main/js/MainAbility/pages/index/index.j
 homeX.onInit();
 homeX.onShow();
 test('home refresh persists summary to storage', String(storageData.wx_wsum_v1 || '').indexOf('北京|-1.6|/common/wx_cloudy.png|') === 0);
+test('home refresh persists full weather cache', String(storageData.wx_wcache_v1 || '').indexOf('1|北京|') === 0 &&
+  String(storageData.wx_wcache_v1 || '').length < 3000);
 homeX.onDayTap(3);
 equal('day tap persists detail handoff city|day', storageData.wx_detail_v1, '北京|3');
 equal('day tap routes detail after save', mocks['@system.router'].history.slice(-1)[0], 'pages/detail/detail');
@@ -883,16 +969,15 @@ homeX.onHide();
 Session._reset();
 Layout._reset();
 setFIT();
+fetchCalls.length = 0;
 const detailX = instantiatePage('entry/src/main/js/MainAbility/pages/detail/detail.js');
 detailX.onInit();
 detailX.onShow();
 equal('cross-page detail reads handoff city', detailX.cityName, '北京');
 equal('cross-page detail reads handoff day', detailX.titleText, '周日 12/27');
-equal('cross-page detail fetched & rendered metrics', detailX.metricRows.length + '|' + detailX.hourRows.length, '7|8');
+equal('cross-page detail rendered metrics from cache', detailX.metricRows.length + '|' + detailX.hourRows.length, '7|8');
 equal('cross-page detail cond from fixture', detailX.condText, fixtureData.days[3].text);
-test('cross-page detail auto fetch used beijing coords', fetchCalls.some(function (u) {
-  return u.indexOf('daily=') > 0 && u.indexOf('latitude=39.90&longitude=116.41') > 0;
-}));
+test('cross-page detail renders from persisted cache without network', fetchCalls.length === 0 && detailX.hasData === true);
 detailX.onHide();
 
 // 详情交接城市与当前 active 城市不同：不得回退到 active 城市
@@ -940,7 +1025,7 @@ detailFail.onHide();
 
 /* ---- 城市页跨页读取摘要 & 增量轻量刷新 ---- */
 // 接续 homeX 场景：storage 中已有北京摘要，上海/广州缺失
-fetchHandler = function (options) { options.success({ code: 200, data: openMeteo }); };
+fetchHandler = batchFetchHandler;
 clearStorage();
 Session._reset();
 Layout._reset();
@@ -958,8 +1043,10 @@ equal('cities cross-page rows 3', citiesX.cityRows.length, 3);
 equal('cities cross-page summary temp shows without memory weather', citiesX.cityRows[0].tempText + '|' + citiesX.cityRows[0].hasTemp, '-2°|true');
 equal('cities cross-page summary icon', citiesX.cityRows[0].iconPath, '/common/wx_cloudy.png');
 const curFetches = fetchCalls.filter(function (u) { return u.indexOf('current=temperature_2m,weather_code,is_day') > 0; });
-equal('cities fetch only missing/stale summaries (2 cities)', curFetches.length, 2);
-test('cities lightweight fetch excludes fresh summary city', !curFetches.some(function (u) { return u.indexOf('latitude=39.90') > 0; }));
+equal('cities merges missing summaries into 1 batch request', curFetches.length, 1);
+test('cities batch request includes both missing cities and excludes fresh', curFetches[0].indexOf('latitude=31.23,23.13') > 0 &&
+  curFetches[0].indexOf('longitude=121.47,113.28') > 0 && curFetches[0].indexOf('latitude=39.90') < 0 &&
+  curFetches[0].indexOf('hourly=') < 0 && curFetches[0].indexOf('daily=') < 0);
 equal('cities refreshed missing temps', citiesX.cityRows[1].tempText + '|' + citiesX.cityRows[2].tempText, '-2°|-2°');
 test('cities refreshed summaries persisted', String(storageData.wx_wsum_v1 || '').indexOf('上海|-1.6|') >= 0 &&
   String(storageData.wx_wsum_v1 || '').indexOf('广州|-1.6|') >= 0);
@@ -1000,24 +1087,148 @@ homeY.onHide();
 Session._reset();
 Layout._reset();
 setFIT();
+fetchHandler = batchFetchHandler;
 fetchCalls.length = 0;
 const citiesY = instantiatePage('entry/src/main/js/MainAbility/pages/cities/cities.js');
 citiesY.onInit();
 citiesY.onShow();
 equal('cities reads summary written by home refresh', citiesY.cityRows[0].tempText, '-2°');
 const liteFetchesY = fetchCalls.filter(function (u) { return u.indexOf('current=temperature_2m,weather_code,is_day') > 0; });
-test('cities skips fetch for fresh home summary city', liteFetchesY.length === 2 &&
-  !liteFetchesY.some(function (u) { return u.indexOf('latitude=39.90') > 0; }));
+test('cities batches fetch for fresh home summary city', liteFetchesY.length === 1 &&
+  liteFetchesY[0].indexOf('latitude=31.23,23.13') > 0 && liteFetchesY[0].indexOf('latitude=39.90') < 0);
 citiesY.onHide();
+
+/* ---- v1.0.2 低 fetch 性能优化：缓存秒开 / SWR / 并发保护 / 批量写入 ---- */
+clearStorage();
+let batchMergeOk = false;
+Store.mergeSummaries([
+  { name: '北京', temp: 1.2, iconPath: '/a.png', updatedAt: '08:00', ts: 100 },
+  { name: '上海', temp: 2.3, iconPath: '/b.png', updatedAt: '08:01', ts: 200 }
+], function (ok) { batchMergeOk = ok; });
+const mergedSum = Store.parseSummaries(storageData.wx_wsum_v1);
+test('mergeSummaries writes multiple summaries once', batchMergeOk === true && mergedSum['北京'].temp === 1.2 &&
+  mergedSum['上海'].temp === 2.3 && mergedSum['上海'].ts === 200);
+
+const batchCities8 = ['北京', '上海', '广州', '深圳', '成都', '杭州', '西安', '南京'].map(function (n) { return Cities.find(n); });
+const batchUrl8 = Weather.buildBatchCurrentUrl(batchCities8);
+test('batch current URL supports 8 cities in one query', batchUrl8.split('latitude=')[1].split('&')[0].split(',').length === 8 &&
+  batchUrl8.split('longitude=')[1].split('&')[0].split(',').length === 8);
+
+// 首次进入首页仍需请求；成功后持久化完整预报
+clearStorage();
+Session._reset();
+Layout._reset();
+setFIT();
+fetchHandler = function (options) { options.success({ code: 200, data: openMeteo }); };
+fetchCalls.length = 0;
+const homeWarm = instantiatePage('entry/src/main/js/MainAbility/pages/index/index.js');
+homeWarm.onInit();
+homeWarm.onShow();
+equal('home warm first run fetches once', fetchCalls.length, 1);
+test('home warm stores full cache after fetch', String(storageData.wx_wcache_v1 || '').indexOf('1|北京|') === 0);
+const cacheBeijingRaw = storageData.wx_wcache_v1;
+homeWarm.onHide();
+
+// 全新运行时再次进入首页：15 分钟内直接读持久化完整预报，零网络请求
+Session._reset();
+Layout._reset();
+setFIT();
+fetchCalls.length = 0;
+const homeReenter = instantiatePage('entry/src/main/js/MainAbility/pages/index/index.js');
+homeReenter.onInit();
+homeReenter.onShow();
+test('home reenter fresh cache renders with zero fetch', homeReenter.cityName === '北京' &&
+  homeReenter.tempText === '-2°' && homeReenter.rows.length === 7 && fetchCalls.length === 0 && Net.isBusy() === false);
+// 页内切到无缓存城市才请求一次；切回仍新鲜的缓存城市不重复请求
+homeReenter.switchCity(1);
+equal('home switch to uncached city fetches once', fetchCalls.length, 1);
+homeReenter.switchCity(-1);
+test('home switch back to fresh memory city reuses cache', homeReenter.cityName === '北京' &&
+  fetchCalls.length === 1 && homeReenter.tempText === '-2°');
+homeReenter.onHide();
+
+// 缓存过期：先秒开旧数据 + 后台刷新；刷新失败保留旧数据并标注更新失败
+Session._reset();
+Layout._reset();
+setFIT();
+storageData.wx_wcache_v1 = cacheBeijingRaw;
+ageWeatherCache(16 * 60 * 1000);
+let pendingStale = null;
+fetchHandler = function (options) { pendingStale = options; };
+fetchCalls.length = 0;
+const homeStale = instantiatePage('entry/src/main/js/MainAbility/pages/index/index.js');
+homeStale.onInit();
+homeStale.onShow();
+test('home stale cache renders immediately while refreshing', homeStale.cityName === '北京' &&
+  homeStale.tempText === '-2°' && homeStale.rows.length === 7 && fetchCalls.length === 1 && Net.isBusy() === true);
+test('home stale refresh uses slim forecast URL', fetchCalls[0].indexOf('temporal_resolution=hourly_3') > 0 &&
+  fetchCalls[0].indexOf('relative_humidity_2m_max') > 0);
+fetchCalls.length = 0;
+homeStale.onRefresh();
+test('home manual refresh while slow fetch in flight does not restart', fetchCalls.length === 0 && Net.isBusy() === true);
+pendingStale.success({ code: 500, data: '' });
+test('home stale refresh failure keeps cached rows', homeStale.hasRows === true && homeStale.tempText === '-2°' &&
+  homeStale.statusText === '更新失败' && Net.isBusy() === false);
+homeStale.onHide();
+
+// 缓存过期后台刷新成功：更新内存/持久化缓存时间戳
+Session._reset();
+Layout._reset();
+setFIT();
+ageWeatherCache(16 * 60 * 1000);
+fetchHandler = function (options) { options.success({ code: 200, data: openMeteo }); };
+fetchCalls.length = 0;
+const homeStaleOk = instantiatePage('entry/src/main/js/MainAbility/pages/index/index.js');
+homeStaleOk.onInit();
+homeStaleOk.onShow();
+const cacheTsAfter = Number(String(storageData.wx_wcache_v1 || '').split('|')[2]);
+test('home stale refresh success refreshes cache timestamp', fetchCalls.length === 1 && homeStaleOk.rows.length === 7 &&
+  homeStaleOk.statusText.indexOf('更新失败') < 0 && (new Date().getTime() - cacheTsAfter) < 5000);
+homeStaleOk.onHide();
+
+// 详情页：过期缓存先渲染 + 后台刷新，失败保留已显示数据
+Store.saveDetail('北京', 0);
+Session._reset();
+Layout._reset();
+setFIT();
+ageWeatherCache(16 * 60 * 1000);
+let pendingDetail = null;
+fetchHandler = function (options) { pendingDetail = options; };
+fetchCalls.length = 0;
+const detailStale = instantiatePage('entry/src/main/js/MainAbility/pages/detail/detail.js');
+detailStale.onInit();
+detailStale.onShow();
+test('detail stale cache renders immediately while background refresh', detailStale.hasData === true &&
+  detailStale.metricRows.length === 7 && detailStale.hourRows.length === 8 && fetchCalls.length === 1 && Net.isBusy() === true);
+pendingDetail.success({ code: 500, data: '' });
+test('detail background refresh failure keeps cached metrics', detailStale.hasData === true &&
+  detailStale.metricRows.length === 7 && detailStale.hourRows.length === 8 && detailStale.titleText === '周四 12/24');
+detailStale.onHide();
+
+// 详情页：过期缓存后台刷新成功并更新持久化缓存
+Session._reset();
+Layout._reset();
+setFIT();
+ageWeatherCache(16 * 60 * 1000);
+fetchHandler = function (options) { options.success({ code: 200, data: openMeteo }); };
+fetchCalls.length = 0;
+const detailStaleOk = instantiatePage('entry/src/main/js/MainAbility/pages/detail/detail.js');
+detailStaleOk.onInit();
+detailStaleOk.onShow();
+const detailCacheTs = Number(String(storageData.wx_wcache_v1 || '').split('|')[2]);
+test('detail background refresh success updates cache', fetchCalls.length === 1 &&
+  detailStaleOk.metricRows.length === 7 && detailStaleOk.hourRows.length === 8 &&
+  (new Date().getTime() - detailCacheTs) < 5000);
+detailStaleOk.onHide();
 
 /* ============================ 静态结构与配置 ============================ */
 const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'entry/src/main/config.json'), 'utf8'));
 equal('bundleName', config.app.bundleName, 'com.liteharmony.weather');
 equal('vendor', config.app.vendor, 'liteharmony');
-equal('versionName', config.app.version.name, '1.0.1');
-equal('versionCode', config.app.version.code, 1001);
-equal('api compatible 12', config.app.apiVersion.compatible, 50000012);
-equal('api target 12', config.app.apiVersion.target, 50000012);
+equal('versionName', config.app.version.name, '1.0.2');
+equal('versionCode', config.app.version.code, 1002);
+equal('api compatible 10', config.app.apiVersion.compatible, 40000010);
+equal('api target 10', config.app.apiVersion.target, 40000010);
 equal('deviceType', config.module.deviceType.join(','), 'liteWearable');
 test('distroFilter includes rect & circle', config.module.distroFilter.screenShape.value.indexOf('rect') >= 0 &&
   config.module.distroFilter.screenShape.value.indexOf('circle') >= 0);
@@ -1048,6 +1259,8 @@ test('entry media icons exist', fs.existsSync(path.join(ROOT, 'entry/src/main/re
   fs.existsSync(path.join(ROOT, 'entry/src/main/resources/base/media/icon_small.png')));
 const appJson = fs.readFileSync(path.join(ROOT, 'AppScope/app.json5'), 'utf8');
 test('AppScope app.json5 declares weather bundle', appJson.indexOf('com.liteharmony.weather') >= 0);
+test('AppScope version 1.0.2 (1002)', appJson.indexOf('"versionName": "1.0.2"') >= 0 &&
+  appJson.indexOf('"versionCode": 1002') >= 0);
 const appStrings = fs.readFileSync(path.join(ROOT, 'AppScope/res/element/string.json'), 'utf8');
 test('AppScope app_name is 轻鸿天气', appStrings.indexOf('轻鸿天气') >= 0);
 const entryStrings = fs.readFileSync(path.join(ROOT, 'entry/src/main/resources/base/element/string.json'), 'utf8');
@@ -1078,8 +1291,9 @@ expectedPages.forEach(function (page) {
   }
 });
 const profile = fs.readFileSync(path.join(ROOT, 'build-profile.json5'), 'utf8');
-test('build-profile targets API 12', profile.indexOf('"5.0.0(12)"') >= 0 &&
-  fs.readFileSync(path.join(ROOT, 'build-profile.example.json5'), 'utf8').indexOf('"5.0.0(12)"') >= 0);
+test('build-profile targets API 10', profile.indexOf('"4.0.0(10)"') >= 0 &&
+  profile.indexOf('"5.0.0(12)"') < 0 &&
+  fs.readFileSync(path.join(ROOT, 'build-profile.example.json5'), 'utf8').indexOf('"4.0.0(10)"') >= 0);
 const layers = ['fit', 'round'];
 test('all styles use static dual-shape directories', layers.every(function (k) {
   return fs.existsSync(path.join(MAIN, 'pages/index' + (k === 'round' ? '_r' : '')));

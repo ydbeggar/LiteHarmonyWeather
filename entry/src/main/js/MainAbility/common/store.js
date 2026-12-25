@@ -11,6 +11,7 @@ var KEY_UNIT = 'wx_unit_v1';
 var KEY_KEEP_ON = 'wx_keep_on_v1';
 var KEY_SUMMARIES = 'wx_wsum_v1';
 var KEY_DETAIL = 'wx_detail_v1';
+var KEY_WCACHE = 'wx_wcache_v1';
 var READ_TIMEOUT_MS = 600;
 var MAX_CITIES = 8;
 
@@ -182,8 +183,35 @@ function loadSummaries(done) {
   });
 }
 
-function mergeSummary(name, temp, iconPath, updatedAt, ts, done) {
-  if (!name || !isFinite(Number(temp))) {
+function trimSummaries(map) {
+  // 最多保留 12 条摘要，超出时丢弃最旧条目
+  var names = [];
+  for (var key in map) {
+    if (Object.prototype.hasOwnProperty.call(map, key)) {
+      names.push(key);
+    }
+  }
+  while (names.length > 12) {
+    var oldest = names[0];
+    for (var i = 1; i < names.length; i += 1) {
+      if ((map[names[i]].ts || 0) < (map[oldest].ts || 0)) {
+        oldest = names[i];
+      }
+    }
+    delete map[oldest];
+    var rest = [];
+    for (var j = 0; j < names.length; j += 1) {
+      if (names[j] !== oldest) {
+        rest.push(names[j]);
+      }
+    }
+    names = rest;
+  }
+}
+
+/** 一次读写合并多条摘要（城市页批量刷新时减少 @system.storage 调用）。 */
+function mergeSummaries(items, done) {
+  if (!items || !items.length) {
     if (typeof done === 'function') {
       done(false);
     }
@@ -191,37 +219,39 @@ function mergeSummary(name, temp, iconPath, updatedAt, ts, done) {
   }
   get(KEY_SUMMARIES, '', function (raw) {
     var map = parseSummaries(raw);
-    map[name] = {
-      temp: Number(temp),
-      iconPath: iconPath || '',
-      updatedAt: updatedAt || '',
-      ts: Number(ts) || 0
-    };
-    // 最多保留 12 条摘要，超出时丢弃最旧条目
-    var names = [];
-    for (var key in map) {
-      if (Object.prototype.hasOwnProperty.call(map, key)) {
-        names.push(key);
+    var changed = false;
+    for (var k = 0; k < items.length; k += 1) {
+      var it = items[k];
+      if (!it || !it.name || !isFinite(Number(it.temp))) {
+        continue;
       }
+      map[it.name] = {
+        temp: Number(it.temp),
+        iconPath: it.iconPath || '',
+        updatedAt: it.updatedAt || '',
+        ts: Number(it.ts) || 0
+      };
+      changed = true;
     }
-    while (names.length > 12) {
-      var oldest = names[0];
-      for (var i = 1; i < names.length; i += 1) {
-        if ((map[names[i]].ts || 0) < (map[oldest].ts || 0)) {
-          oldest = names[i];
-        }
+    if (!changed) {
+      if (typeof done === 'function') {
+        done(false);
       }
-      delete map[oldest];
-      var rest = [];
-      for (var j = 0; j < names.length; j += 1) {
-        if (names[j] !== oldest) {
-          rest.push(names[j]);
-        }
-      }
-      names = rest;
+      return;
     }
+    trimSummaries(map);
     set(KEY_SUMMARIES, encodeSummaries(map), done);
   });
+}
+
+function mergeSummary(name, temp, iconPath, updatedAt, ts, done) {
+  mergeSummaries([{
+    name: name,
+    temp: temp,
+    iconPath: iconPath,
+    updatedAt: updatedAt,
+    ts: ts
+  }], done);
 }
 
 /* --------------------- 详情页交接（城市 + 日索引） --------------------- */
@@ -257,6 +287,27 @@ function loadDetail(done) {
       done(parseDetail(raw));
     }
   });
+}
+
+/* --------------------- 完整预报缓存（首页/详情跨页秒开） --------------------- */
+
+function loadWeatherCache(done) {
+  get(KEY_WCACHE, '', function (raw) {
+    if (typeof done === 'function') {
+      done(typeof raw === 'string' ? raw : '');
+    }
+  });
+}
+
+function saveWeatherCache(raw, done) {
+  var text = typeof raw === 'string' ? raw : '';
+  if (!text || text.length > 12000) {
+    if (typeof done === 'function') {
+      done(false);
+    }
+    return;
+  }
+  set(KEY_WCACHE, text, done);
 }
 
 function load(done) {
@@ -310,6 +361,9 @@ export default {
   encodeSummaries: encodeSummaries,
   loadSummaries: loadSummaries,
   mergeSummary: mergeSummary,
+  mergeSummaries: mergeSummaries,
+  loadWeatherCache: loadWeatherCache,
+  saveWeatherCache: saveWeatherCache,
   parseDetail: parseDetail,
   saveDetail: saveDetail,
   loadDetail: loadDetail,

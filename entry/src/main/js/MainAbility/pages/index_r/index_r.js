@@ -9,9 +9,15 @@ import Store from '../../common/store.js';
 import Gesture from '../../common/gesture.js';
 
 var REFRESH_MS = 900000;
+var FETCH_TIMEOUT = 20000;
 
 function nowMs() {
   return new Date().getTime();
+}
+
+function isFresh(data) {
+  var at = Number(data && data.fetchedAt);
+  return !at || (nowMs() - at) < REFRESH_MS;
 }
 
 export default {
@@ -38,35 +44,30 @@ export default {
     this._state = Session.get();
     this._pendingCity = '';
     this._shownCity = '';
+    this._stateReady = false;
+    this._cacheReady = false;
+    this._cacheDecoded = null;
     Layout.init(function (profile) {
       that.ready = true;
       that.applyCrown();
     });
     Session.ensure(function () {
-      that.syncFromState();
-      if (that._active) {
-        Screen.apply(that._state.keepOn);
-        that.startAuto();
-        that.refresh(false);
-      }
-      that.applyCrown();
+      that._stateReady = true;
+      that.kick();
+    });
+    Store.loadWeatherCache(function (raw) {
+      that._cacheDecoded = Weather.decodeCache(raw);
+      that._cacheReady = true;
+      that.kick();
     });
   },
 
   onShow() {
     var that = this;
     this._active = true;
-    if (this._state.loaded) {
-      this.syncFromState();
-    }
     Session.ensure(function () {
-      that.syncFromState();
-      if (that._active) {
-        Screen.apply(that._state.keepOn);
-        that.startAuto();
-        that.refresh(false);
-      }
-      that.applyCrown();
+      that._stateReady = true;
+      that.kick();
     });
     this.applyCrown();
   },
@@ -83,13 +84,43 @@ export default {
     this.onHide();
   },
 
+  kick() {
+    if (!this._stateReady || !this._cacheReady) {
+      return;
+    }
+    this.hydrateCache();
+    this.syncFromState();
+    if (this._active) {
+      Screen.apply(this._state.keepOn);
+      this.startAuto();
+      this.refresh(false);
+    }
+    this.applyCrown();
+  },
+
+  /** 独立运行时优先用持久化完整预报秒开首屏；仅在内存无该城天气时注入。 */
+  hydrateCache() {
+    var c = this._cacheDecoded;
+    if (!c || !c.city || !c.data || !c.data.days || !c.data.days.length) {
+      return;
+    }
+    if (this._state.weather[c.city]) {
+      return;
+    }
+    if (!Session.findCity(c.city)) {
+      return;
+    }
+    c.data.fetchedAt = c.ts || 0;
+    Session.setWeather(c.city, c.data);
+  },
+
   startAuto() {
     var that = this;
     if (this._timer) {
       return;
     }
     this._timer = setInterval(function () {
-      that.refresh(true);
+      that.refresh(false);
     }, REFRESH_MS);
   },
 
@@ -175,13 +206,20 @@ export default {
       return;
     }
     var name = city.name;
-    if (!force && this._pendingCity === name) {
+    // 同一城市请求进行中不重启（极慢 fetch 设备上重复点刷新不会打断已在途请求）
+    if (this._pendingCity === name && Net.isBusy()) {
       return;
     }
-    if (this._hasPendingOther(name)) {
+    if (this._pendingCity && this._pendingCity !== name && Net.isBusy()) {
       Net.cancel();
+      this._pendingCity = '';
     }
-    if (!this._state.weather[name]) {
+    var existing = this._state.weather[name];
+    // 低 fetch 性能优化：15 分钟内优先用内存/持久化预报，不每次进入都发完整请求；手动刷新仍强制更新
+    if (!force && existing && isFresh(existing)) {
+      return;
+    }
+    if (!existing) {
       this.condText = '正在获取…';
       this.stateTitle = '正在获取天气';
       this.stateSub = name + ' · 全国 7 日预报';
@@ -201,11 +239,14 @@ export default {
           that.handleFail(name, 'parse');
           return;
         }
+        var ts = nowMs();
+        parsed.fetchedAt = ts;
         Session.setWeather(name, parsed);
-        // 持久化当前温度摘要：城市页在独立页面运行时也能显示温度
+        // 持久化摘要 + 完整预报：城市页/详情页在独立页面运行时也能立即显示
         if (parsed.current) {
-          Store.mergeSummary(name, parsed.current.temp, parsed.current.iconPath, parsed.updatedAt, nowMs(), function () {});
+          Store.mergeSummary(name, parsed.current.temp, parsed.current.iconPath, parsed.updatedAt, ts, function () {});
         }
+        Store.saveWeatherCache(Weather.encodeCache(name, parsed, ts), function () {});
         if (that._state.active === name && that._active) {
           that.applyWeather(Session.currentCity(), parsed, '');
         }
@@ -216,7 +257,7 @@ export default {
         }
         that.handleFail(name, code);
       }
-    }, 12000);
+    }, FETCH_TIMEOUT);
   },
 
   _hasPendingOther: function (name) {
@@ -277,10 +318,10 @@ export default {
     if (!name) {
       return;
     }
-    this._pendingCity = '';
     this.syncFromState();
     this.applyCrown();
-    this.refresh(true);
+    // 已在本运行时拉取过且 15 分钟内仍新鲜的城市直接复用，不重复走慢网络
+    this.refresh(false);
   },
 
   onCities() {

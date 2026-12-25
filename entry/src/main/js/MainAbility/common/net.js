@@ -3,13 +3,14 @@
  * - 手动跟随 3xx（最多 2 跳）：@system.fetch 在部分固件不自动跟随重定向；
  * - 超时统一返回 'timeout'；HTTP >= 400 返回 'http-<code>'；
  * - 同一时刻只保留一个请求（sequence 取消旧回调）。
+ * - 低 fetch 性能设备默认超时放宽到 20s（v1.0.2），轻量请求由调用方指定较短超时。
  */
 import fetch from '@system.fetch';
 
 var sequence = 0;
 var busy = false;
 var currentTimer = 0;
-var TIMEOUT_MS = 12000;
+var TIMEOUT_MS = 20000;
 
 function originOf(url) {
   var idx = String(url).indexOf('://');

@@ -7,7 +7,7 @@ import Gesture from '../../common/gesture.js';
 export default {
   data: {
     ready: false,
-    versionText: '轻鸿天气 v1.0.1 (1001)',
+    versionText: '轻鸿天气 v1.0.2 (1002)',
     cBg: '#0091FF',
     cColor: '#FFFFFF',
     fBg: '#1C1C1E',

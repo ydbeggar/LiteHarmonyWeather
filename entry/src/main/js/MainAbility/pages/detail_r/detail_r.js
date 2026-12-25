@@ -6,7 +6,12 @@ import Layout from '../../common/layout.js';
 import Nav from '../../common/nav.js';
 import Gesture from '../../common/gesture.js';
 
-var FETCH_TIMEOUT = 12000;
+var FETCH_TIMEOUT = 20000;
+var FRESH_MS = 900000;
+
+function nowMs() {
+  return new Date().getTime();
+}
 
 export default {
   data: {
@@ -32,6 +37,8 @@ export default {
     this._layoutReady = false;
     this._stateReady = false;
     this._detailReady = false;
+    this._cacheReady = false;
+    this._cacheDecoded = null;
     this._pendingCity = '';
     this._failed = {};
     this._state = Session.get();
@@ -57,6 +64,11 @@ export default {
         that.trySync();
       });
     }
+    Store.loadWeatherCache(function (raw) {
+      that._cacheDecoded = Weather.decodeCache(raw);
+      that._cacheReady = true;
+      that.trySync();
+    });
   },
 
   onShow() {
@@ -77,7 +89,7 @@ export default {
   },
 
   trySync() {
-    if (!this._layoutReady || !this._stateReady || !this._detailReady) {
+    if (!this._layoutReady || !this._stateReady || !this._detailReady || !this._cacheReady) {
       return;
     }
     this.rebuild();
@@ -125,11 +137,13 @@ export default {
           return;
         }
         delete that._failed[name];
+        var ts = nowMs();
+        parsed.fetchedAt = ts;
         Session.setWeather(name, parsed);
         if (parsed.current) {
-          Store.mergeSummary(name, parsed.current.temp, parsed.current.iconPath, parsed.updatedAt,
-            new Date().getTime(), function () {});
+          Store.mergeSummary(name, parsed.current.temp, parsed.current.iconPath, parsed.updatedAt, ts, function () {});
         }
+        Store.saveWeatherCache(Weather.encodeCache(name, parsed, ts), function () {});
         if (that._active) {
           that.rebuild();
         }
@@ -156,6 +170,15 @@ export default {
       this.condText = '请返回首页刷新';
       return;
     }
+    // 独立页面运行时优先用持久化完整预报秒开详情，不必每次等慢网络
+    if (!Session.weatherOf(city.name) && this._cacheDecoded &&
+        this._cacheDecoded.city === city.name && Session.findCity(city.name)) {
+      var cached = this._cacheDecoded.data;
+      if (cached && cached.days && cached.days.length) {
+        cached.fetchedAt = this._cacheDecoded.ts || 0;
+        Session.setWeather(city.name, cached);
+      }
+    }
     var data = Session.weatherOf(city.name);
     if (!data || !data.days || !data.days.length) {
       if (this._failed[city.name]) {
@@ -167,6 +190,12 @@ export default {
         this.fetchWeather(city);
       }
       return;
+    }
+    // 已有缓存先渲染（stale-while-revalidate）：超过 15 分钟才后台刷新，失败保留旧数据
+    var fetchedAt = Number(data.fetchedAt) || 0;
+    if (fetchedAt && (nowMs() - fetchedAt) >= FRESH_MS &&
+        !this._failed[city.name] && this._pendingCity !== city.name) {
+      this.fetchWeather(city);
     }
     var round = Layout.isRound();
     var unit = this._state.unit;

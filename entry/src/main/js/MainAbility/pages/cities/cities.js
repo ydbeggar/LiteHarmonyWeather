@@ -9,6 +9,7 @@ import Gesture from '../../common/gesture.js';
 
 var TOAST_MS = 1800;
 var REFRESH_FRESH_MS = 900000;
+var BATCH_TIMEOUT = 15000;
 
 function nowMs() {
   return new Date().getTime();
@@ -35,7 +36,6 @@ export default {
     this._summaryReady = false;
     this._fetching = false;
     this._fetchQueue = [];
-    this._fetchCity = '';
     Layout.init(function () {
       that.ready = true;
       that.rebuild();
@@ -79,7 +79,6 @@ export default {
   stopRefresh() {
     this._fetching = false;
     this._fetchQueue = [];
-    this._fetchCity = '';
     Net.cancel();
   },
 
@@ -126,7 +125,7 @@ export default {
     this.hasRows = rows.length > 0;
   },
 
-  /* 为缺少摘要或摘要过期的城市串行拉取轻量当前天气（仅 current）。 */
+  /* 缺少摘要或摘要过期的城市合并为一次轻量多坐标 current 请求（最多 8 城 1 次往返）。 */
   startRefresh() {
     if (!this._active || !this._summaryReady || !this._state.loaded || this._fetching) {
       return;
@@ -144,52 +143,69 @@ export default {
         queue.push(c);
       }
     }
-    this._fetchQueue = queue;
-    this._nextFetch();
-  },
-
-  _nextFetch() {
-    if (!this._active || !this._fetchQueue.length) {
-      this._fetching = false;
-      this._fetchCity = '';
+    if (!queue.length) {
       return;
     }
+    this._fetchBatch(queue);
+  },
+
+  _fetchBatch(queue) {
     var that = this;
-    var city = this._fetchQueue.shift();
     this._fetching = true;
-    this._fetchCity = city.name;
-    Net.request(Weather.buildCurrentUrl(city), {
+    this._fetchQueue = queue;
+    Net.request(Weather.buildBatchCurrentUrl(queue), {
       onSuccess: function (text) {
-        if (!that._fetching || that._fetchCity !== city.name) {
+        if (!that._fetching) {
           return;
         }
-        that._fetchCity = '';
-        var cur = Weather.parseCurrent(text);
-        if (cur) {
-          var ts = nowMs();
-          var at = Weather.hmNow();
-          that._summaries[city.name] = {
+        that._fetching = false;
+        that._fetchQueue = [];
+        var list = Weather.parseCurrentBatch(text, queue.length);
+        if (!list || !list.length) {
+          return;
+        }
+        var ts = nowMs();
+        var at = Weather.hmNow();
+        var updates = [];
+        var changed = false;
+        for (var i = 0; i < queue.length && i < list.length; i += 1) {
+          var cur = list[i];
+          var name = queue[i].name;
+          if (!cur || !Session.findCity(name)) {
+            continue;
+          }
+          that._summaries[name] = {
             temp: cur.temp,
             iconPath: cur.iconPath,
             updatedAt: at,
             ts: ts
           };
-          Store.mergeSummary(city.name, cur.temp, cur.iconPath, at, ts, function () {});
+          updates.push({
+            name: name,
+            temp: cur.temp,
+            iconPath: cur.iconPath,
+            updatedAt: at,
+            ts: ts
+          });
+          changed = true;
+        }
+        if (changed) {
+          // 一次读写持久化全部摘要，减少低速设备上的 storage 往返
+          Store.mergeSummaries(updates, function () {});
           if (that._active) {
             that.rebuild();
             that.applyCrown();
           }
         }
-        that._nextFetch();
       },
       onFail: function () {
         if (!that._fetching) {
           return;
         }
-        that._fetchCity = '';
-        that._nextFetch();
+        that._fetching = false;
+        that._fetchQueue = [];
       }
-    }, 8000);
+    }, BATCH_TIMEOUT);
   },
 
   clearToast() {

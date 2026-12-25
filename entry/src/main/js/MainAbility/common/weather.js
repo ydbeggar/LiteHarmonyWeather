@@ -2,6 +2,10 @@
  * 轻鸿天气 · 天气数据层
  * 数据源：Open-Meteo Forecast API（无需密钥，全球覆盖，支持当前/逐时/7 日与多日详细指标）
  *   https://api.open-meteo.com/v1/forecast
+ * 低 fetch 性能优化（v1.0.2）：
+ *   - 逐时请求 temporal_resolution=hourly_3（仅 56 点，正好对应界面每 3 小时 8 条，响应体减少约 60%）；
+ *   - 日湿度范围/平均气压/平均风速/主导风向改由 daily 聚合字段提供，减少逐时数组与解析循环；
+ *   - 提供 7 日完整预报的紧凑持久化编码 encodeCache/decodeCache，供跨页立即渲染。
  * 输出结构（parse 后）：
  *   { ok, current:{...}, days:[{date, code, text, iconPath, tmax, tmin, feelsMax, feelsMin,
  *     sunrise, sunset, precip, pop, windMax, windDir, windDirName, uv, humMin, humMax,
@@ -12,8 +16,8 @@
 var API = 'https://api.open-meteo.com/v1/forecast';
 var CURRENT = 'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,surface_pressure,wind_speed_10m,wind_direction_10m';
 var CURRENT_LITE = 'temperature_2m,weather_code,is_day';
-var HOURLY = 'temperature_2m,weather_code,precipitation_probability,relative_humidity_2m,wind_speed_10m,wind_direction_10m,surface_pressure';
-var DAILY = 'weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,sunrise,sunset,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,uv_index_max';
+var HOURLY = 'temperature_2m,weather_code,precipitation_probability';
+var DAILY = 'weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,sunrise,sunset,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,uv_index_max,relative_humidity_2m_max,relative_humidity_2m_min,surface_pressure_mean,wind_speed_10m_mean,wind_direction_10m_dominant';
 var WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 var DIRS = ['北风', '东北风', '东风', '东南风', '南风', '西南风', '西风', '西北风'];
 var WX = '/common/wx_';
@@ -49,7 +53,7 @@ function buildUrl(city) {
   var lng = Number(city.lng).toFixed(2);
   return API + '?latitude=' + lat + '&longitude=' + lng +
     '&current=' + CURRENT + '&hourly=' + HOURLY + '&daily=' + DAILY +
-    '&timezone=Asia%2FShanghai&forecast_days=7';
+    '&timezone=Asia%2FShanghai&forecast_days=7&temporal_resolution=hourly_3';
 }
 
 /** 城市列表轻量当前天气请求（仅 current，响应体极小）。 */
@@ -60,14 +64,25 @@ function buildCurrentUrl(city) {
     '&current=' + CURRENT_LITE + '&timezone=Asia%2FShanghai';
 }
 
-/** 解析轻量当前天气：{ ok, temp, iconPath, text }；失败返回 null。 */
-function parseCurrent(text) {
-  var data;
-  try {
-    data = JSON.parse(text);
-  } catch (err) {
-    return null;
+/** 多城市单次批量当前天气请求：Open-Meteo 多坐标返回 JSON 数组，顺序与坐标一致。 */
+function buildBatchCurrentUrl(cities) {
+  if (!cities || !cities.length) {
+    return '';
   }
+  if (cities.length === 1) {
+    return buildCurrentUrl(cities[0]);
+  }
+  var lats = [];
+  var lngs = [];
+  for (var i = 0; i < cities.length; i += 1) {
+    lats.push(Number(cities[i].lat).toFixed(2));
+    lngs.push(Number(cities[i].lng).toFixed(2));
+  }
+  return API + '?latitude=' + lats.join(',') + '&longitude=' + lngs.join(',') +
+    '&current=' + CURRENT_LITE + '&timezone=Asia%2FShanghai';
+}
+
+function parseCurrentObject(data) {
   var cur = data && data.current ? data.current : null;
   if (!cur) {
     return null;
@@ -80,6 +95,40 @@ function parseCurrent(text) {
   var isDay = num(cur.is_day, 1) !== 0;
   var meta = metaOf(code, isDay);
   return { ok: true, temp: temp, iconPath: meta.path, text: meta.text };
+}
+
+/** 解析轻量当前天气：{ ok, temp, iconPath, text }；失败返回 null。 */
+function parseCurrent(text) {
+  var data;
+  try {
+    data = JSON.parse(text);
+  } catch (err) {
+    return null;
+  }
+  return parseCurrentObject(data);
+}
+
+/** 解析批量当前天气：兼容单对象/数组，返回与请求坐标顺序对应的数组（异常项为 null）。 */
+function parseCurrentBatch(text, count) {
+  var data;
+  try {
+    data = JSON.parse(text);
+  } catch (err) {
+    return null;
+  }
+  var list = Object.prototype.toString.call(data) === '[object Array]' ? data : [data];
+  var limit = Number(count);
+  if (!isFinite(limit) || limit < 0) {
+    limit = list.length;
+  }
+  if (limit > list.length) {
+    limit = list.length;
+  }
+  var out = [];
+  for (var i = 0; i < limit; i += 1) {
+    out.push(parseCurrentObject(list[i]));
+  }
+  return out;
 }
 
 /**
@@ -216,8 +265,13 @@ function detailTitle(dateStr) {
   return (w ? w + ' ' : '') + dateShort(dateStr);
 }
 
+function hasVal(v) {
+  return v !== undefined && v !== null && v !== '';
+}
+
 /**
  * 解析 Open-Meteo JSON 文本；结构不完整返回 null。
+ * 同时兼容 v1.0.2 精简请求（hourly_3 + daily 聚合）与旧版逐时字段 fixture。
  */
 function parse(text) {
   var data;
@@ -252,6 +306,11 @@ function parse(text) {
   var dPop = daily.precipitation_probability_max || [];
   var dWind = daily.wind_speed_10m_max || [];
   var dUv = daily.uv_index_max || [];
+  var dHumMax = daily.relative_humidity_2m_max || [];
+  var dHumMin = daily.relative_humidity_2m_min || [];
+  var dPress = daily.surface_pressure_mean || [];
+  var dWindAvg = daily.wind_speed_10m_mean || [];
+  var dWindDir = daily.wind_direction_10m_dominant || [];
 
   var curDay = Math.round(num(cur.is_day, 1)) === 1;
   var curMeta = metaOf(cur.weather_code, curDay);
@@ -271,76 +330,116 @@ function parse(text) {
     time: String(cur.time || '')
   };
 
+  // 按日期收集每 3 小时的逐时点：hourly_3 每个日 8 点；旧版 24 小时数据自动只取 00/03/.../21。
+  var hoursByDate = {};
+  for (var q = 0; q < ht.length; q += 1) {
+    var hts = String(ht[q] || '');
+    if (hts.length < 16) {
+      continue;
+    }
+    var hhq = parseInt(hts.substring(11, 13), 10);
+    if (isNaN(hhq) || hhq % 3 !== 0) {
+      continue;
+    }
+    var hdate = hts.substring(0, 10);
+    var bucket = hoursByDate[hdate];
+    if (!bucket) {
+      bucket = [];
+      hoursByDate[hdate] = bucket;
+    }
+    if (bucket.length >= 8) {
+      continue;
+    }
+    var hc = Math.round(num(hCode[q], 3));
+    var hm = metaOf(hc, hhq >= 6 && hhq < 19);
+    bucket.push({
+      time: hts.substring(11, 16),
+      temp: num(hTemp[q], 0),
+      pop: Math.round(num(hPop[q], 0)),
+      code: hc,
+      text: hm.text,
+      iconPath: hm.path
+    });
+  }
+
   var days = [];
   var count = times.length > 7 ? 7 : times.length;
   for (var i = 0; i < count; i += 1) {
     var base = i * 24;
     var code = Math.round(num(dCode[i], 3));
     var dm = metaOf(code, true);
-    // 逐时（每 3 小时 1 条，共 8 条）
-    var hours = [];
-    for (var k = 0; k < 8; k += 1) {
-      var idx = base + k * 3;
-      if (idx < ht.length) {
-        var label = timePart(ht[idx]);
-        var hh = parseInt(label.substring(0, 2), 10);
-        if (isNaN(hh)) {
-          hh = 12;
-        }
-        var hc = Math.round(num(hCode[idx], code));
-        var hm = metaOf(hc, hh >= 6 && hh < 19);
-        hours.push({
-          time: label,
-          temp: num(hTemp[idx], 0),
-          pop: Math.round(num(hPop[idx], 0)),
-          code: hc,
-          text: hm.text,
-          iconPath: hm.path
-        });
-      }
-    }
-    // 当日湿度范围、平均气压、正午风向
-    var humMin = 100;
-    var humMax = 0;
-    var pressSum = 0;
-    var pressCount = 0;
-    var windSum = 0;
-    var windCount = 0;
-    for (var j = 0; j < 24; j += 1) {
-      var hi = base + j;
-      if (hi < hWind.length) {
-        var wv = num(hWind[hi], -1);
-        if (wv >= 0) {
-          windSum += wv;
-          windCount += 1;
-        }
-      }
-      if (hi < hHum.length) {
-        var hv = num(hHum[hi], -1);
-        if (hv >= 0) {
-          if (hv < humMin) {
-            humMin = hv;
-          }
-          if (hv > humMax) {
-            humMax = hv;
-          }
-        }
-      }
-      if (hi < hPress.length) {
-        var pv = num(hPress[hi], -1);
-        if (pv > 0) {
-          pressSum += pv;
-          pressCount += 1;
-        }
-      }
-    }
+    var hours = hoursByDate[String(times[i])] || [];
+
+    var useHum = hasVal(dHumMin[i]) && hasVal(dHumMax[i]);
+    var usePress = hasVal(dPress[i]) && num(dPress[i], -1) > 0;
+    var useWind = hasVal(dWindAvg[i]);
+    var useDir = hasVal(dWindDir[i]);
+    var humMin = useHum ? Math.round(num(dHumMin[i], 0)) : 0;
+    var humMax = useHum ? Math.round(num(dHumMax[i], humMin)) : 0;
     if (humMin > humMax) {
-      humMin = 0;
-      humMax = 0;
+      var humSwap = humMin;
+      humMin = humMax;
+      humMax = humSwap;
     }
-    var press = pressCount > 0 ? Math.round(pressSum / pressCount) : current.pressure;
-    var midIdx = base + 12;
-    var dirDeg = midIdx < hDir.length ? num(hDir[midIdx], current.windDir) : current.windDir;
+    var press = usePress ? Math.round(num(dPress[i], 0)) : current.pressure;
+    var windAvg = useWind ? Math.round(num(dWindAvg[i], 0)) : 0;
+    var dirDeg = useDir ? num(dWindDir[i], current.windDir) : current.windDir;
+
+    // 旧版响应无 daily 聚合字段时，回退到逐时数组计算（兼容历史 fixture）。
+    if (!useHum || !usePress || !useWind || !useDir) {
+      var fHumMin = 100;
+      var fHumMax = 0;
+      var pressSum = 0;
+      var pressCount = 0;
+      var windSum = 0;
+      var windCount = 0;
+      for (var j = 0; j < 24; j += 1) {
+        var hi = base + j;
+        if (hi < hWind.length) {
+          var wv = num(hWind[hi], -1);
+          if (wv >= 0) {
+            windSum += wv;
+            windCount += 1;
+          }
+        }
+        if (hi < hHum.length) {
+          var hv = num(hHum[hi], -1);
+          if (hv >= 0) {
+            if (hv < fHumMin) {
+              fHumMin = hv;
+            }
+            if (hv > fHumMax) {
+              fHumMax = hv;
+            }
+          }
+        }
+        if (hi < hPress.length) {
+          var pv = num(hPress[hi], -1);
+          if (pv > 0) {
+            pressSum += pv;
+            pressCount += 1;
+          }
+        }
+      }
+      if (!useHum) {
+        if (fHumMin > fHumMax) {
+          fHumMin = 0;
+          fHumMax = 0;
+        }
+        humMin = Math.round(fHumMin);
+        humMax = Math.round(fHumMax);
+      }
+      if (!usePress) {
+        press = pressCount > 0 ? Math.round(pressSum / pressCount) : current.pressure;
+      }
+      if (!useWind) {
+        windAvg = windCount > 0 ? Math.round(windSum / windCount) : 0;
+      }
+      if (!useDir) {
+        var midIdx = base + 12;
+        dirDeg = midIdx < hDir.length ? num(hDir[midIdx], current.windDir) : current.windDir;
+      }
+    }
     days.push({
       date: String(times[i]),
       code: code,
@@ -354,13 +453,13 @@ function parse(text) {
       sunset: timePart(dSunset[i]),
       precip: Math.round(num(dPrecip[i], 0) * 10) / 10,
       pop: Math.round(num(dPop[i], 0)),
-      windAvg: windCount > 0 ? Math.round(windSum / windCount) : 0,
+      windAvg: windAvg,
       windMax: Math.round(num(dWind[i], 0)),
       windDir: Math.round(dirDeg),
       windDirName: windDirName(dirDeg),
       uv: num(dUv[i], 0),
-      humMin: Math.round(humMin),
-      humMax: Math.round(humMax),
+      humMin: humMin,
+      humMax: humMax,
       pressure: press,
       hours: hours
     });
@@ -369,6 +468,137 @@ function parse(text) {
     return null;
   }
   return { ok: true, current: current, days: days, updatedAt: hmNow() };
+}
+
+/* --------------------- 完整预报紧凑持久化（跨页秒开缓存） --------------------- */
+/* 编码：1|city|ts|updatedAt|curTime|cur9字段;day(18字段，末列 hours 用 ^ 连接，每 hour time,temp,pop,code) */
+
+function encodeCache(cityName, data, ts) {
+  if (!cityName || !data || !data.current || !data.days || !data.days.length) {
+    return '';
+  }
+  var cur = data.current;
+  var head = [
+    '1', cityName, String(Number(ts) || 0), data.updatedAt || '--:--', cur.time || '',
+    cur.temp, cur.feels, cur.humidity, cur.isDay === false ? '0' : '1',
+    cur.precip, cur.code, cur.pressure, cur.wind, cur.windDir
+  ];
+  var days = [];
+  for (var i = 0; i < data.days.length; i += 1) {
+    var d = data.days[i];
+    var hs = [];
+    var hours = d.hours || [];
+    for (var j = 0; j < hours.length; j += 1) {
+      var h = hours[j];
+      hs.push(h.time + ',' + h.temp + ',' + h.pop + ',' + h.code);
+    }
+    days.push([
+      d.date, d.code, d.tmax, d.tmin, d.feelsMax, d.feelsMin, d.sunrise, d.sunset,
+      d.precip, d.pop, d.windAvg, d.windMax, d.windDir, d.uv, d.humMin, d.humMax, d.pressure,
+      hs.join('^')
+    ].join('|'));
+  }
+  return head.join('|') + ';' + days.join(';');
+}
+
+function decodeCache(raw) {
+  var text = String(raw || '');
+  if (!text || text.substring(0, 2) !== '1|') {
+    return null;
+  }
+  var parts = text.split(';');
+  var top = parts[0].split('|');
+  if (top.length < 14 || top[0] !== '1' || !top[1]) {
+    return null;
+  }
+  var ts = Number(top[2]);
+  if (!isFinite(ts)) {
+    ts = 0;
+  }
+  var isDay = top[8] !== '0';
+  var code = Math.round(num(top[10], 3));
+  var meta = metaOf(code, isDay);
+  var current = {
+    temp: num(top[5], 0),
+    feels: num(top[6], num(top[5], 0)),
+    humidity: Math.round(num(top[7], 0)),
+    isDay: isDay,
+    precip: num(top[9], 0),
+    code: code,
+    pressure: Math.round(num(top[11], 0)),
+    wind: Math.round(num(top[12], 0)),
+    windDir: Math.round(num(top[13], 0)),
+    windDirName: windDirName(top[13]),
+    text: meta.text,
+    iconPath: meta.path,
+    time: top[4] || ''
+  };
+  var days = [];
+  for (var i = 1; i < parts.length; i += 1) {
+    var f = parts[i].split('|');
+    if (f.length < 18 || !f[0]) {
+      continue;
+    }
+    var dCode = Math.round(num(f[1], 3));
+    var dm = metaOf(dCode, true);
+    var hours = [];
+    if (f[17]) {
+      var hs = f[17].split('^');
+      for (var j = 0; j < hs.length; j += 1) {
+        var hf = hs[j].split(',');
+        if (hf.length < 4) {
+          continue;
+        }
+        var label = hf[0] || '--:--';
+        var hh = parseInt(label.substring(0, 2), 10);
+        if (isNaN(hh)) {
+          hh = 12;
+        }
+        var hc = Math.round(num(hf[3], dCode));
+        var hm = metaOf(hc, hh >= 6 && hh < 19);
+        hours.push({
+          time: label,
+          temp: num(hf[1], 0),
+          pop: Math.round(num(hf[2], 0)),
+          code: hc,
+          text: hm.text,
+          iconPath: hm.path
+        });
+      }
+    }
+    var dir = num(f[12], 0);
+    days.push({
+      date: f[0],
+      code: dCode,
+      text: dm.text,
+      iconPath: dm.path,
+      tmax: num(f[2], 0),
+      tmin: num(f[3], 0),
+      feelsMax: num(f[4], num(f[2], 0)),
+      feelsMin: num(f[5], num(f[3], 0)),
+      sunrise: f[6] || '--:--',
+      sunset: f[7] || '--:--',
+      precip: num(f[8], 0),
+      pop: Math.round(num(f[9], 0)),
+      windAvg: Math.round(num(f[10], 0)),
+      windMax: Math.round(num(f[11], 0)),
+      windDir: Math.round(dir),
+      windDirName: windDirName(dir),
+      uv: num(f[13], 0),
+      humMin: Math.round(num(f[14], 0)),
+      humMax: Math.round(num(f[15], 0)),
+      pressure: Math.round(num(f[16], 0)),
+      hours: hours
+    });
+  }
+  if (!days.length) {
+    return null;
+  }
+  return {
+    city: top[1],
+    ts: ts,
+    data: { ok: true, current: current, days: days, updatedAt: top[3] || '--:--' }
+  };
 }
 
 /* ----------------------------- 展示格式化 ----------------------------- */
@@ -401,7 +631,11 @@ export default {
   API: API,
   buildUrl: buildUrl,
   buildCurrentUrl: buildCurrentUrl,
+  buildBatchCurrentUrl: buildBatchCurrentUrl,
   parseCurrent: parseCurrent,
+  parseCurrentBatch: parseCurrentBatch,
+  encodeCache: encodeCache,
+  decodeCache: decodeCache,
   hmNow: hmNow,
   metaOf: metaOf,
   windDirName: windDirName,

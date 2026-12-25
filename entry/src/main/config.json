@@ -3,12 +3,12 @@
     "bundleName": "com.liteharmony.weather",
     "vendor": "liteharmony",
     "version": {
-      "code": 1001,
-      "name": "1.0.1"
+      "code": 1002,
+      "name": "1.0.2"
     },
     "apiVersion": {
-      "compatible": 50000012,
-      "target": 50000012,
+      "compatible": 40000010,
+      "target": 40000010,
       "releaseType": "Release"
     }
   },
