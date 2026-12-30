@@ -3,7 +3,7 @@
  * 同一 VM 内的 globalThis 可跨页共享。城市/单位/常亮持久化由 common/store.js 负责，
  * 天气结果（最多 4 个城市）只放内存缓存。
  */
-import Store from './store.js';
+import Store from './sstore.js';
 
 var fallback = null;
 var waiters = [];

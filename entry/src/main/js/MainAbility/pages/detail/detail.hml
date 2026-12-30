@@ -2,31 +2,47 @@
     <stack class="stage" if="{{ready}}">
         <div class="view"></div>
 
+        <!-- 垂直 3 页：概况（4 核心指标）→ 气象指标（3 项 + 日出日落卡）→ 逐时 2×4 大卡片 -->
         <swiper class="detail-swiper" vertical="true" loop="false" duration="180" indicator="false"
                 index="{{detailPage}}" ref="detailSwiper" onchange="onDetailChange">
-            <!-- 第 1 页：当日概况 + 详细指标 -->
             <stack class="detail-page">
                 <image class="hero-icon" src="{{iconPath}}" if="{{hasData}}"></image>
-                <text class="hero-cond">{{condText}}</text>
-                <text class="hero-range">{{rangeText}}</text>
-                <text class="hero-pop">{{popText}}</text>
-                <div class="metric-row" for="{{(index, item) in metricRows}}" style="top: {{item.top}}px;">
+                <text class="hero-cond" if="{{hasData}}">{{condText}}</text>
+                <text class="hero-range" if="{{hasData}}">{{rangeText}}</text>
+                <text class="hero-pop" if="{{hasData}}">{{popText}}</text>
+                <stack class="metric-row" for="{{(index, item) in metricRows}}" style="top: {{item.top}}px;">
                     <text class="metric-label">{{item.label}}</text>
                     <text class="metric-value">{{item.value}}</text>
-                </div>
+                </stack>
+
+                <stack class="d-state" if="{{!hasData}}">
+                    <text class="d-title">{{condText}}</text>
+                    <text class="d-sub">{{stateSub}}</text>
+                    <stack class="d-retry" onclick="onRetry" if="{{showRetry}}">
+                        <text class="d-retry-text">重新加载</text>
+                    </stack>
+                </stack>
             </stack>
 
-            <!-- 第 2 页：逐时预报 + 日出日落 -->
             <stack class="detail-page">
-                <text class="hour-head">逐时预报（每 3 小时）</text>
-                <div class="hour-row" for="{{(index, item) in hourRows}}" style="top: {{item.top}}px;">
+                <stack class="metric-row" for="{{(index, item) in extraRows}}" style="top: {{item.top}}px;">
+                    <text class="metric-label">{{item.label}}</text>
+                    <text class="metric-value">{{item.value}}</text>
+                </stack>
+                <stack class="sun-card" if="{{hasData}}">
+                    <text class="sunrise-label">日出</text>
+                    <text class="sunrise-text">{{sunriseText}}</text>
+                    <text class="sunset-label">日落</text>
+                    <text class="sunset-text">{{sunsetText}}</text>
+                </stack>
+            </stack>
+
+            <stack class="detail-page">
+                <stack class="hour-row" for="{{(index, item) in hourRows}}" style="left: {{item.left}}px; top: {{item.top}}px;">
                     <text class="hour-time">{{item.time}}</text>
                     <image class="hour-icon" src="{{item.iconPath}}"></image>
-                    <text class="hour-cond">{{item.text}}</text>
-                    <text class="hour-pop">{{item.popText}}</text>
                     <text class="hour-temp">{{item.tempText}}</text>
-                </div>
-                <text class="sun-text">{{sunText}}</text>
+                </stack>
             </stack>
         </swiper>
 
@@ -37,10 +53,10 @@
             </stack>
         </stack>
         <text class="nav-title">{{titleText}}</text>
-        <text class="nav-city">{{cityName}}</text>
 
-        <!-- 翻页指示点 -->
-        <div class="dot1" style="background-color: {{dot1Bg}};"></div>
-        <div class="dot2" style="background-color: {{dot2Bg}};"></div>
+        <!-- 翻页指示胶囊点 -->
+        <div class="dot1" style="left: {{dot1Left}}px; width: {{dot1W}}px; background-color: {{dot1Bg}};"></div>
+        <div class="dot2" style="left: {{dot2Left}}px; width: {{dot2W}}px; background-color: {{dot2Bg}};"></div>
+        <div class="dot3" style="left: {{dot3Left}}px; width: {{dot3W}}px; background-color: {{dot3Bg}};"></div>
     </stack>
 </stack>

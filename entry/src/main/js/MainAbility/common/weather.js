@@ -473,6 +473,10 @@ function parse(text) {
 /* --------------------- 完整预报紧凑持久化（跨页秒开缓存） --------------------- */
 /* 编码：1|city|ts|updatedAt|curTime|cur9字段;day(18字段，末列 hours 用 ^ 连接，每 hour time,temp,pop,code) */
 
+function r1(v) {
+  return Math.round(num(v, 0) * 10) / 10;
+}
+
 function encodeCache(cityName, data, ts) {
   if (!cityName || !data || !data.current || !data.days || !data.days.length) {
     return '';
@@ -480,21 +484,26 @@ function encodeCache(cityName, data, ts) {
   var cur = data.current;
   var head = [
     '1', cityName, String(Number(ts) || 0), data.updatedAt || '--:--', cur.time || '',
-    cur.temp, cur.feels, cur.humidity, cur.isDay === false ? '0' : '1',
-    cur.precip, cur.code, cur.pressure, cur.wind, cur.windDir
+    r1(cur.temp), r1(cur.feels), Math.round(num(cur.humidity, 0)), cur.isDay === false ? '0' : '1',
+    r1(cur.precip), Math.round(num(cur.code, 3)), Math.round(num(cur.pressure, 0)),
+    Math.round(num(cur.wind, 0)), Math.round(num(cur.windDir, 0))
   ];
   var days = [];
-  for (var i = 0; i < data.days.length; i += 1) {
+  var dayLimit = data.days.length > 7 ? 7 : data.days.length;
+  for (var i = 0; i < dayLimit; i += 1) {
     var d = data.days[i];
     var hs = [];
     var hours = d.hours || [];
-    for (var j = 0; j < hours.length; j += 1) {
+    var hLimit = hours.length > 8 ? 8 : hours.length;
+    for (var j = 0; j < hLimit; j += 1) {
       var h = hours[j];
-      hs.push(h.time + ',' + h.temp + ',' + h.pop + ',' + h.code);
+      hs.push(h.time + ',' + r1(h.temp) + ',' + Math.round(num(h.pop, 0)) + ',' + Math.round(num(h.code, 3)));
     }
     days.push([
-      d.date, d.code, d.tmax, d.tmin, d.feelsMax, d.feelsMin, d.sunrise, d.sunset,
-      d.precip, d.pop, d.windAvg, d.windMax, d.windDir, d.uv, d.humMin, d.humMax, d.pressure,
+      d.date, Math.round(num(d.code, 3)), r1(d.tmax), r1(d.tmin), r1(d.feelsMax), r1(d.feelsMin), d.sunrise, d.sunset,
+      r1(d.precip), Math.round(num(d.pop, 0)), Math.round(num(d.windAvg, 0)), Math.round(num(d.windMax, 0)),
+      Math.round(num(d.windDir, 0)), num(d.uv, 0), Math.round(num(d.humMin, 0)), Math.round(num(d.humMax, 0)),
+      Math.round(num(d.pressure, 0)),
       hs.join('^')
     ].join('|'));
   }

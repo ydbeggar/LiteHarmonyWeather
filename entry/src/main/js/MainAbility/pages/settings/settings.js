@@ -7,15 +7,15 @@ import Gesture from '../../common/gesture.js';
 export default {
   data: {
     ready: false,
-    versionText: '轻鸿天气 v1.0.2 (1002)',
+    versionText: '轻鸿天气 v1.0.3 (1003)',
     cBg: '#0091FF',
     cColor: '#FFFFFF',
     fBg: '#1C1C1E',
-    fColor: '#B3B3B8',
+    fColor: '#BFBFBF',
     onBg: '#0091FF',
     onColor: '#FFFFFF',
     offBg: '#1C1C1E',
-    offColor: '#B3B3B8'
+    offColor: '#BFBFBF'
   },
 
   onInit() {
@@ -49,14 +49,14 @@ export default {
     var st = this._state;
     var isC = st.unit !== 'f';
     this.cBg = isC ? '#0091FF' : '#1C1C1E';
-    this.cColor = isC ? '#FFFFFF' : '#B3B3B8';
+    this.cColor = isC ? '#FFFFFF' : '#BFBFBF';
     this.fBg = isC ? '#1C1C1E' : '#0091FF';
-    this.fColor = isC ? '#B3B3B8' : '#FFFFFF';
+    this.fColor = isC ? '#BFBFBF' : '#FFFFFF';
     var on = st.keepOn === true;
     this.onBg = on ? '#0091FF' : '#1C1C1E';
-    this.onColor = on ? '#FFFFFF' : '#B3B3B8';
+    this.onColor = on ? '#FFFFFF' : '#BFBFBF';
     this.offBg = on ? '#1C1C1E' : '#0091FF';
-    this.offColor = on ? '#B3B3B8' : '#FFFFFF';
+    this.offColor = on ? '#BFBFBF' : '#FFFFFF';
   },
 
   onUnitC() {

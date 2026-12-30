@@ -2,28 +2,28 @@
 .stage { width: 408px; height: 480px; }
 .view { width: 408px; height: 480px; background-color: #000000; }
 
-/* 导航 */
-.corner-hot { background-color: transparent; width: 84px; height: 84px; }
+.corner-hot { position: absolute; background-color: transparent; width: 84px; height: 84px; }
 .back-button { left: 21px; top: 15px; }
-.corner-disc { background-color: rgba(255, 255, 255, 0.095); left: 7px; top: 7px; width: 70px; height: 70px; border-radius: 35px; }
+.corner-disc { background-color: #1C1C1E; left: 7px; top: 7px; width: 70px; height: 70px; border-radius: 35px; }
 .corner-icon { left: 15px; top: 15px; width: 40px; height: 40px; }
-.nav-title { color: #FFFFFF; left: 94px; top: 36px; width: 220px; height: 44px; font-size: 34px; line-height: 44px; text-align: center; }
+.nav-title { position: absolute; color: #FFFFFF; left: 112px; top: 24px; width: 184px; height: 46px; font-size: 38px; line-height: 46px; text-align: center; }
 
-/* 选项 */
-.group-label { color: #FFFFFF; left: 28px; width: 150px; height: 34px; font-size: 26px; line-height: 34px; }
-.unit-label { top: 114px; }
-.keep-label { top: 198px; }
-.seg { width: 82px; height: 52px; border-radius: 26px; }
-.seg-text { left: 0px; top: 12px; width: 82px; height: 28px; font-size: 24px; line-height: 28px; text-align: center; }
-.c-btn { left: 194px; top: 105px; }
-.f-btn { left: 286px; top: 105px; }
-.on-btn { left: 194px; top: 189px; }
-.off-btn { left: 286px; top: 189px; }
+/* 设置项：左标签 + 右侧双胶囊（视觉胶囊 100×68，触控热区 108×84） */
+.seg-label { position: absolute; color: #FFFFFF; left: 28px; width: 120px; height: 38px; font-size: 28px; line-height: 38px; }
+.unit-label { top: 143px; }
+.keep-label { top: 227px; }
+.seg-hot { position: absolute; background-color: transparent; width: 108px; height: 84px; }
+.c-hot { left: 152px; top: 120px; }
+.f-hot { left: 268px; top: 120px; }
+.on-hot { left: 152px; top: 204px; }
+.off-hot { left: 268px; top: 204px; }
+.seg { left: 4px; top: 8px; width: 100px; height: 68px; border-radius: 34px; }
+.seg-text { left: 0px; top: 15px; width: 100px; height: 38px; font-size: 30px; line-height: 38px; text-align: center; }
 
-/* 版本与声明 */
-.version-text { color: #FFFFFF; left: 28px; top: 314px; width: 352px; height: 30px; font-size: 22px; line-height: 30px; text-align: center; }
-.author-text { color: #B3B3B8; left: 28px; top: 340px; width: 352px; height: 28px; font-size: 22px; line-height: 28px; text-align: center; }
-.decl-text { color: #8C8C8C; left: 16px; width: 376px; height: 24px; font-size: 22px; line-height: 24px; text-align: center; }
-.decl1 { top: 372px; }
-.decl2 { top: 394px; }
-.decl3 { top: 416px; }
+/* 版本、作者与声明 */
+.version-text { position: absolute; color: #FFFFFF; left: 16px; top: 300px; width: 376px; height: 30px; font-size: 24px; line-height: 30px; text-align: center; }
+.author-text { position: absolute; color: #BFBFBF; left: 16px; top: 328px; width: 376px; height: 30px; font-size: 24px; line-height: 30px; text-align: center; }
+.decl-text { position: absolute; color: #BFBFBF; left: 16px; width: 376px; height: 28px; font-size: 24px; line-height: 28px; text-align: center; }
+.decl1 { top: 356px; }
+.decl2 { top: 382px; }
+.decl3 { top: 408px; }

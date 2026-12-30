@@ -2,14 +2,14 @@
     <stack class="stage" if="{{ready}}">
         <div class="view"></div>
 
-        <!-- 顶栏：城市名 / 城市列表 / 设置 -->
-        <stack class="title-hot" onclick="onCities">
-            <text class="city-title">{{cityName}}</text>
-        </stack>
+        <!-- 顶栏：城市列表 / 城市名 / 设置 -->
         <stack class="corner-hot city-button" onclick="onCities">
             <stack class="corner-disc">
                 <image class="corner-icon" src="/common/ic_cities.png"></image>
             </stack>
+        </stack>
+        <stack class="title-hot" onclick="onCities">
+            <text class="city-title">{{cityName}}</text>
         </stack>
         <stack class="corner-hot settings-button" onclick="onSettings">
             <stack class="corner-disc">
@@ -17,31 +17,29 @@
             </stack>
         </stack>
 
-        <!-- 当前天气 -->
+        <!-- 当前天气（大字直读） -->
         <image class="hero-icon" src="{{iconPath}}" if="{{hasWeather}}"></image>
-        <text class="hero-temp" onclick="onRefresh">{{tempText}}</text>
-        <text class="hero-cond">{{condText}}</text>
-        <text class="hero-meta">{{metaText}}</text>
-        <stack class="status-hot" onclick="onRefresh" if="{{hasWeather}}">
-            <text class="status-text">{{statusText}}</text>
-        </stack>
+        <text class="hero-temp" onclick="onRefresh" if="{{hasWeather}}">{{tempText}}</text>
+        <text class="hero-cond" if="{{hasWeather}}">{{condText}}</text>
+        <text class="hero-meta" if="{{hasWeather}}">{{metaText}}</text>
+        <text class="status-text" if="{{hasWeather}}">{{statusText}}</text>
 
-        <!-- 7 日预报列表 -->
+        <!-- 7 日预报列表（滚动进入底部渐隐带） -->
         <list class="day-list" ref="homeList" if="{{hasRows}}">
             <list-item class="day-item" for="{{(index, item) in rows}}">
-                <stack class="day-card" onclick="onDayTap(index)">
-                    <text class="day-name">{{item.dayText}}</text>
-                    <text class="day-date">{{item.dateText}}</text>
-                    <image class="day-icon" src="{{item.iconPath}}"></image>
-                    <text class="day-cond">{{item.condText}}</text>
-                    <text class="day-temp">{{item.tempText}}</text>
+                <stack class="day-hit" onclick="onDayTap(index)">
+                    <stack class="day-card">
+                        <text class="day-name">{{item.dayText}}</text>
+                        <text class="day-date">{{item.dateText}}</text>
+                        <image class="day-icon" src="{{item.iconPath}}"></image>
+                        <text class="day-temp">{{item.tempText}}</text>
+                    </stack>
                 </stack>
             </list-item>
             <list-item class="list-tail-item">
                 <div class="list-tail"></div>
             </list-item>
         </list>
-
         <image class="shader" src="/common/shader.png" if="{{hasRows}}"></image>
 
         <!-- 加载 / 失败状态 -->

@@ -3,8 +3,8 @@
     "bundleName": "com.liteharmony.weather",
     "vendor": "liteharmony",
     "version": {
-      "code": 1002,
-      "name": "1.0.2"
+      "code": 1003,
+      "name": "1.0.3"
     },
     "apiVersion": {
       "compatible": 40000010,

@@ -1,8 +1,7 @@
-<stack class="root" onswipe="onSwipe" ontouchstart="onTouchStart" ontouchend="onTouchEnd">
+<stack class="root">
     <stack class="stage" if="{{ready}}">
         <div class="view"></div>
 
-        <!-- 导航 -->
         <stack class="corner-hot back-button" onclick="onBack">
             <stack class="corner-disc">
                 <image class="corner-icon" src="/common/ic_back.png"></image>
@@ -10,25 +9,32 @@
         </stack>
         <text class="nav-title">设置</text>
 
-        <!-- 温度单位 -->
-        <text class="group-label unit-label">温度单位</text>
-        <stack class="seg c-btn" style="background-color: {{cBg}};" onclick="onUnitC">
-            <text class="seg-text" style="color: {{cColor}};">°C</text>
+        <!-- 温度单位：标签 + 两枚大触控胶囊 -->
+        <text class="seg-label unit-label">温度单位</text>
+        <stack class="seg-hot c-hot" onclick="onUnitC">
+            <stack class="seg" style="background-color: {{cBg}};">
+                <text class="seg-text" style="color: {{cColor}};">°C</text>
+            </stack>
         </stack>
-        <stack class="seg f-btn" style="background-color: {{fBg}};" onclick="onUnitF">
-            <text class="seg-text" style="color: {{fColor}};">°F</text>
+        <stack class="seg-hot f-hot" onclick="onUnitF">
+            <stack class="seg" style="background-color: {{fBg}};">
+                <text class="seg-text" style="color: {{fColor}};">°F</text>
+            </stack>
         </stack>
 
         <!-- 屏幕常亮 -->
-        <text class="group-label keep-label">屏幕常亮</text>
-        <stack class="seg on-btn" style="background-color: {{onBg}};" onclick="onKeepOn">
-            <text class="seg-text" style="color: {{onColor}};">开</text>
+        <text class="seg-label keep-label">屏幕常亮</text>
+        <stack class="seg-hot on-hot" onclick="onKeepOn">
+            <stack class="seg" style="background-color: {{onBg}};">
+                <text class="seg-text" style="color: {{onColor}};">开启</text>
+            </stack>
         </stack>
-        <stack class="seg off-btn" style="background-color: {{offBg}};" onclick="onKeepOff">
-            <text class="seg-text" style="color: {{offColor}};">关</text>
+        <stack class="seg-hot off-hot" onclick="onKeepOff">
+            <stack class="seg" style="background-color: {{offBg}};">
+                <text class="seg-text" style="color: {{offColor}};">关闭</text>
+            </stack>
         </stack>
 
-        <!-- 版本与声明 -->
         <text class="version-text">{{versionText}}</text>
         <text class="author-text">作者：豚鼠</text>
         <text class="decl-text decl1">天气数据来自 Open-Meteo</text>

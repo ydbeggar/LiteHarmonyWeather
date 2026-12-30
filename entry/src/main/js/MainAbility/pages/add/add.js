@@ -97,7 +97,7 @@ export default {
   buildLetterPages() {
     var round = !!this._round || Layout.isRound();
     var cols = round ? [73, 185, 297] : [32, 152, 272];
-    var rows = round ? [28, 120, 212] : [8, 108, 208];
+    var rows = round ? [4, 95, 186] : [8, 100, 192];
     var pages = [];
     for (var p = 0; p < 3; p += 1) {
       var group = LETTER_GROUPS[p];
@@ -135,9 +135,9 @@ export default {
       rows.push({
         index: j,
         name: c.name,
-        subText: c.py + ' · ' + c.prov,
+        subText: c.prov,
         statusText: added ? '已添加' : '+',
-        statusColor: added ? '#8C8C8C' : '#0091FF'
+        statusColor: added ? '#B3B3B8' : '#0091FF'
       });
     }
     this.cityRows = rows;

@@ -1,136 +1,36 @@
 /**
- * 本地持久化：已添加城市、当前城市、温度单位、屏幕常亮。
- * 城市以紧凑单串保存（name|prov|py|lat|lng;...），不使用 JSON 嵌套，减少读写体积。
- * storage.get 在个别运行环境（如模拟器）不回调时 600ms 超时回退默认值。
+ * 天气持久化（v1.0.3 文件缓存版）：
+ * 基础配置与城市列表委托给轻量 common/sstore.js（@system.storage 单值强制 <110B）；
+ * 天气摘要与每城完整预报存 @system.file（全部经 fsq 全局严格串行队列）：
+ *     internal://app/wx/sum.txt          各城当前温度/图标摘要汇总（≤12 条，约 200–500B）
+ *     internal://app/wx/w_<hash>.txt     单个城市 7 日完整预报紧凑串（约 1.4KB，硬预算 ≤3600B）
+ *   按需单文件读取，不把多城完整预报同时读入内存；断网/未连手机可直接查看缓存。
+ * 纯 ES5、零正则字面量。
  */
-import storage from '@system.storage';
+import fsq from './fsq.js';
+import Weather from './weather.js';
+import SStore from './sstore.js';
 
-var KEY_CITIES = 'wx_cities_v1';
-var KEY_ACTIVE = 'wx_active_v1';
-var KEY_UNIT = 'wx_unit_v1';
-var KEY_KEEP_ON = 'wx_keep_on_v1';
-var KEY_SUMMARIES = 'wx_wsum_v1';
-var KEY_DETAIL = 'wx_detail_v1';
-var KEY_WCACHE = 'wx_wcache_v1';
-var READ_TIMEOUT_MS = 600;
-var MAX_CITIES = 8;
+var DIR = fsq.DIR;
+var F_SUM = DIR + '/sum.txt';
+var KEY_SUM_LEGACY = 'wx_wsum_v1';
+var MAX_SUMMARIES = 12;
 
-var DEFAULT_RAW = '北京|北京|beijing|39.90|116.41;上海|上海|shanghai|31.23|121.47;广州|广东|guangzhou|23.13|113.28';
-
-function get(key, fallback, done) {
-  var finished = false;
-  var timer = 0;
-  function complete(value) {
-    if (finished) {
-      return;
-    }
-    finished = true;
-    if (timer) {
-      clearTimeout(timer);
-      timer = 0;
-    }
-    done(value);
+function hash36(str) {
+  var h = 0;
+  var s = String(str || '');
+  for (var i = 0; i < s.length; i += 1) {
+    h = (h * 131 + s.charCodeAt(i)) % 2147483647;
   }
-  try {
-    storage.get({
-      key: key,
-      default: fallback,
-      success: function (value) {
-        complete(typeof value === 'string' ? value : fallback);
-      },
-      fail: function () {
-        complete(fallback);
-      }
-    });
-    if (!finished) {
-      timer = setTimeout(function () {
-        timer = 0;
-        complete(fallback);
-      }, READ_TIMEOUT_MS);
-    }
-  } catch (err) {
-    complete(fallback);
-  }
+  return h.toString(36);
 }
 
-function set(key, value, done) {
-  try {
-    storage.set({
-      key: key,
-      value: value,
-      success: function () {
-        if (done) {
-          done(true);
-        }
-      },
-      fail: function () {
-        if (done) {
-          done(false);
-        }
-      }
-    });
-  } catch (err) {
-    if (done) {
-      done(false);
-    }
-  }
+function cityFileUri(name) {
+  return DIR + '/w_' + hash36(name) + '.txt';
 }
 
-function parseLine(line) {
-  if (!line) {
-    return null;
-  }
-  var f = String(line).split('|');
-  if (f.length < 5) {
-    return null;
-  }
-  var lat = parseFloat(f[3]);
-  var lng = parseFloat(f[4]);
-  if (!isFinite(lat) || !isFinite(lng)) {
-    return null;
-  }
-  return {
-    name: f[0],
-    prov: f[1],
-    py: f[2],
-    lat: lat,
-    lng: lng,
-    key: f[0]
-  };
-}
-
-function parseCities(raw) {
-  var out = [];
-  var seen = {};
-  var parts = String(raw || '').split(';');
-  for (var i = 0; i < parts.length; i += 1) {
-    var c = parseLine(parts[i]);
-    if (!c || seen[c.name]) {
-      continue;
-    }
-    if (out.length >= MAX_CITIES) {
-      break;
-    }
-    seen[c.name] = true;
-    out.push(c);
-  }
-  return out.length ? out : parseCities(DEFAULT_RAW);
-}
-
-function cityLine(c) {
-  return c.name + '|' + (c.prov || '') + '|' + (c.py || '') + '|' + Number(c.lat).toFixed(2) + '|' + Number(c.lng).toFixed(2);
-}
-
-function encodeCities(cities) {
-  var parts = [];
-  for (var i = 0; i < cities.length; i += 1) {
-    parts.push(cityLine(cities[i]));
-  }
-  return parts.join(';');
-}
-
-/* --------------------- 天气摘要（跨页城市列表用） --------------------- */
-/* 编码：name|temp|iconPath|updatedAt|ts;...  仅保存当前温度与图标，体积极小。 */
+/* --------------------- 天气摘要（文件 sum.txt） --------------------- */
+/* 编码：name|temp|iconPath|updatedAt|ts;... 仅存当前温度与图标，8 城约 300B。 */
 
 function parseSummaries(raw) {
   var out = {};
@@ -175,23 +75,14 @@ function encodeSummaries(map) {
   return parts.join(';');
 }
 
-function loadSummaries(done) {
-  get(KEY_SUMMARIES, '', function (raw) {
-    if (typeof done === 'function') {
-      done(parseSummaries(raw));
-    }
-  });
-}
-
 function trimSummaries(map) {
-  // 最多保留 12 条摘要，超出时丢弃最旧条目
   var names = [];
   for (var key in map) {
     if (Object.prototype.hasOwnProperty.call(map, key)) {
       names.push(key);
     }
   }
-  while (names.length > 12) {
+  while (names.length > MAX_SUMMARIES) {
     var oldest = names[0];
     for (var i = 1; i < names.length; i += 1) {
       if ((map[names[i]].ts || 0) < (map[oldest].ts || 0)) {
@@ -209,7 +100,76 @@ function trimSummaries(map) {
   }
 }
 
-/** 一次读写合并多条摘要（城市页批量刷新时减少 @system.storage 调用）。 */
+var _sumMap = null;
+var _sumLoading = false;
+var _sumCbs = [];
+
+function copySummaries(map) {
+  var out = {};
+  for (var k in map) {
+    if (Object.prototype.hasOwnProperty.call(map, k) && map[k]) {
+      out[k] = {
+        temp: map[k].temp,
+        iconPath: map[k].iconPath,
+        updatedAt: map[k].updatedAt,
+        ts: map[k].ts
+      };
+    }
+  }
+  return out;
+}
+
+function finishSumLoad(map) {
+  _sumMap = map || {};
+  _sumLoading = false;
+  var cbs = _sumCbs;
+  _sumCbs = [];
+  for (var i = 0; i < cbs.length; i += 1) {
+    try {
+      cbs[i](_sumMap);
+    } catch (err) {
+      /* ignore */
+    }
+  }
+}
+
+function withSumMap(cb) {
+  if (_sumMap) {
+    cb(_sumMap);
+    return;
+  }
+  _sumCbs.push(cb);
+  if (_sumLoading) {
+    return;
+  }
+  _sumLoading = true;
+  fsq.rd(F_SUM, function (text) {
+    var map = parseSummaries(text);
+    var hasAny = false;
+    for (var k in map) {
+      if (Object.prototype.hasOwnProperty.call(map, k)) {
+        hasAny = true;
+        break;
+      }
+    }
+    if (hasAny) {
+      finishSumLoad(map);
+      return;
+    }
+    SStore.get(KEY_SUM_LEGACY, '', function (legacy) {
+      finishSumLoad(parseSummaries(legacy));
+    });
+  });
+}
+
+function loadSummaries(done) {
+  withSumMap(function (map) {
+    if (typeof done === 'function') {
+      done(copySummaries(map));
+    }
+  });
+}
+
 function mergeSummaries(items, done) {
   if (!items || !items.length) {
     if (typeof done === 'function') {
@@ -217,8 +177,7 @@ function mergeSummaries(items, done) {
     }
     return;
   }
-  get(KEY_SUMMARIES, '', function (raw) {
-    var map = parseSummaries(raw);
+  withSumMap(function (map) {
     var changed = false;
     for (var k = 0; k < items.length; k += 1) {
       var it = items[k];
@@ -240,7 +199,7 @@ function mergeSummaries(items, done) {
       return;
     }
     trimSummaries(map);
-    set(KEY_SUMMARIES, encodeSummaries(map), done);
+    fsq.wr(F_SUM, encodeSummaries(map), done);
   });
 }
 
@@ -254,120 +213,104 @@ function mergeSummary(name, temp, iconPath, updatedAt, ts, done) {
   }], done);
 }
 
-/* --------------------- 详情页交接（城市 + 日索引） --------------------- */
+/* --------------------- 每城完整预报缓存（独立小文件 w_<hash>.txt） --------------------- */
 
-function saveDetail(city, day, done) {
-  var d = Number(day);
-  if (!isFinite(d) || d < 0) {
-    d = 0;
-  }
-  set(KEY_DETAIL, String(city || '') + '|' + String(Math.floor(d)), done);
-}
-
-function parseDetail(raw) {
-  var s = String(raw || '');
-  if (!s) {
-    return null;
-  }
-  var idx = s.lastIndexOf('|');
-  if (idx <= 0) {
-    return null;
-  }
-  var city = s.substring(0, idx);
-  var day = parseInt(s.substring(idx + 1), 10);
-  if (!city || isNaN(day) || day < 0) {
-    return null;
-  }
-  return { city: city, day: day };
-}
-
-function loadDetail(done) {
-  get(KEY_DETAIL, '', function (raw) {
-    if (typeof done === 'function') {
-      done(parseDetail(raw));
-    }
-  });
-}
-
-/* --------------------- 完整预报缓存（首页/详情跨页秒开） --------------------- */
-
-function loadWeatherCache(done) {
-  get(KEY_WCACHE, '', function (raw) {
-    if (typeof done === 'function') {
-      done(typeof raw === 'string' ? raw : '');
-    }
-  });
-}
-
-function saveWeatherCache(raw, done) {
-  var text = typeof raw === 'string' ? raw : '';
-  if (!text || text.length > 12000) {
-    if (typeof done === 'function') {
+function saveCityWeather(name, data, ts, done) {
+  if (!name || !data || !data.current || !data.days || !data.days.length) {
+    if (done) {
       done(false);
     }
     return;
   }
-  set(KEY_WCACHE, text, done);
+  var at = Number(ts) || new Date().getTime();
+  var raw = Weather.encodeCache(name, data, at);
+  var left = 2;
+  var allOk = true;
+  function oneDone(ok) {
+    if (!ok) {
+      allOk = false;
+    }
+    left -= 1;
+    if (left === 0 && typeof done === 'function') {
+      done(allOk);
+    }
+  }
+  // 两个写请求同时进入 fsq 全局 FIFO，严格一个接一个落盘，绝不并发
+  fsq.wr(cityFileUri(name), raw, oneDone);
+  mergeSummary(name, data.current.temp, data.current.iconPath, data.updatedAt || '', at, oneDone);
 }
 
-function load(done) {
-  get(KEY_CITIES, DEFAULT_RAW, function (rawCities) {
-    get(KEY_ACTIVE, '', function (rawActive) {
-      get(KEY_UNIT, 'c', function (rawUnit) {
-        get(KEY_KEEP_ON, '1', function (rawKeepOn) {
-          var cities = parseCities(rawCities);
-          var active = typeof rawActive === 'string' ? rawActive : '';
-          var exists = false;
-          for (var i = 0; i < cities.length; i += 1) {
-            if (cities[i].name === active) {
-              exists = true;
-              break;
-            }
-          }
-          if (!exists) {
-            active = cities[0].name;
-          }
-          done({
-            cities: cities,
-            active: active,
-            unit: rawUnit === 'f' ? 'f' : 'c',
-            keepOn: rawKeepOn !== '0'
-          });
-        });
-      });
-    });
+function loadCityWeather(name, done) {
+  if (!name) {
+    if (done) {
+      done(null);
+    }
+    return;
+  }
+  fsq.rd(cityFileUri(name), function (text) {
+    if (!text) {
+      if (done) {
+        done(null);
+      }
+      return;
+    }
+    var dec = Weather.decodeCache(text);
+    if (!dec || dec.city !== name || !dec.data || !dec.data.days || !dec.data.days.length) {
+      if (done) {
+        done(null);
+      }
+      return;
+    }
+    dec.data.fetchedAt = dec.ts || 0;
+    if (done) {
+      done(dec);
+    }
+  });
+}
+
+function removeCityData(name, done) {
+  var left = 2;
+  function oneDone() {
+    left -= 1;
+    if (left === 0 && typeof done === 'function') {
+      done(true);
+    }
+  }
+  fsq.wr(cityFileUri(name), '', oneDone);
+  withSumMap(function (map) {
+    delete map[name];
+    fsq.wr(F_SUM, encodeSummaries(map), oneDone);
   });
 }
 
 export default {
-  MAX_CITIES: MAX_CITIES,
-  load: load,
-  parseCities: parseCities,
-  encodeCities: encodeCities,
-  parseLine: parseLine,
-  saveCities: function (cities, done) {
-    set(KEY_CITIES, encodeCities(cities), done);
-  },
-  saveActive: function (name, done) {
-    set(KEY_ACTIVE, name || '', done);
-  },
-  saveUnit: function (unit, done) {
-    set(KEY_UNIT, unit === 'f' ? 'f' : 'c', done);
-  },
-  saveKeepOn: function (on, done) {
-    set(KEY_KEEP_ON, on === true ? '1' : '0', done);
-  },
+  MAX_CITIES: SStore.MAX_CITIES,
+  F_CITIES: SStore.F_CITIES,
+  F_SUM: F_SUM,
+  cityFileUri: cityFileUri,
+  load: SStore.load,
+  parseCities: SStore.parseCities,
+  encodeCities: SStore.encodeCities,
+  parseLine: SStore.parseLine,
+  saveCities: SStore.saveCities,
+  saveActive: SStore.saveActive,
+  saveUnit: SStore.saveUnit,
+  saveKeepOn: SStore.saveKeepOn,
   parseSummaries: parseSummaries,
   encodeSummaries: encodeSummaries,
   loadSummaries: loadSummaries,
   mergeSummary: mergeSummary,
   mergeSummaries: mergeSummaries,
-  loadWeatherCache: loadWeatherCache,
-  saveWeatherCache: saveWeatherCache,
-  parseDetail: parseDetail,
-  saveDetail: saveDetail,
-  loadDetail: loadDetail,
-  defaultCities: function () {
-    return parseCities(DEFAULT_RAW);
+  saveCityWeather: saveCityWeather,
+  loadCityWeather: loadCityWeather,
+  removeCityData: removeCityData,
+  parseDetail: SStore.parseDetail,
+  saveDetail: SStore.saveDetail,
+  loadDetail: SStore.loadDetail,
+  defaultCities: SStore.defaultCities,
+  _resetForTest: function () {
+    _sumMap = null;
+    _sumLoading = false;
+    _sumCbs = [];
   }
 };

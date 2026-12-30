@@ -112,7 +112,7 @@ export default {
       rows.push({
         index: i,
         name: c.name,
-        subText: c.prov + (active ? ' · 当前' : ''),
+        subText: active ? '当前城市' : c.prov,
         tempText: tempText,
         iconPath: iconPath,
         hasTemp: hasTemp,
@@ -190,7 +190,7 @@ export default {
           changed = true;
         }
         if (changed) {
-          // 一次读写持久化全部摘要，减少低速设备上的 storage 往返
+          // 一次写入 sum.txt 持久化全部摘要，减少低速设备上的文件读写往返
           Store.mergeSummaries(updates, function () {});
           if (that._active) {
             that.rebuild();
@@ -264,6 +264,8 @@ export default {
     if (name) {
       Session.removeCity(name);
       delete this._summaries[name];
+      // 同步清理该城的本地缓存文件与 sum.txt 摘要，避免重启后残留
+      Store.removeCityData(name);
     }
     this.rebuild();
     this.applyCrown();

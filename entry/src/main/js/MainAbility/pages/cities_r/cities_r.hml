@@ -1,8 +1,7 @@
-<stack class="root" onswipe="onSwipe" ontouchstart="onTouchStart" ontouchend="onTouchEnd">
+<stack class="root">
     <stack class="stage" if="{{ready}}">
         <div class="view"></div>
 
-        <!-- 导航 -->
         <stack class="corner-hot back-button" onclick="onBack">
             <stack class="corner-disc">
                 <image class="corner-icon" src="/common/ic_back.png"></image>
@@ -15,8 +14,7 @@
             </stack>
         </stack>
 
-        <!-- 城市列表 -->
-        <list class="city-list" ref="citiesList" if="{{hasRows}}">
+        <list class="city-list" ref="citiesList">
             <list-item class="city-item" for="{{(index, item) in cityRows}}">
                 <stack class="city-card" style="background-color: {{item.cardBg}};">
                     <stack class="city-main" onclick="onCityTap(index)">
@@ -36,9 +34,9 @@
                 <div class="list-tail"></div>
             </list-item>
         </list>
-        <image class="shader" src="/common/shader.png" if="{{hasRows}}"></image>
+        <image class="shader" src="/common/shader.png"></image>
 
-        <!-- 删除确认 -->
+        <!-- 自绘删除确认（无 @system.prompt） -->
         <stack class="confirm-mask" if="{{showConfirm}}">
             <div class="confirm-bg"></div>
             <text class="confirm-title">删除城市</text>
@@ -51,7 +49,7 @@
             </stack>
         </stack>
 
-        <!-- 轻提示 -->
+        <!-- 自绘 Toast -->
         <stack class="toast" if="{{showToast}}">
             <text class="toast-text">{{toastText}}</text>
         </stack>

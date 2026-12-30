@@ -8,6 +8,17 @@ const MAIN = path.join(ROOT, 'entry', 'src', 'main', 'js', 'MainAbility');
 const COMMON = path.join(MAIN, 'common');
 const FIXTURES = path.join(__dirname, 'fixtures');
 const storageData = {};
+const fileData = {};
+const fileDirs = {};
+const storageOversizeAttempts = [];
+const storageAllWrites = [];
+const writePayloadBytes = [];
+const readOptionLengths = [];
+const fileCounters = { mkdir: 0, read: 0, write: 0 };
+const fileControl = { async: false, delay: 2, failNextWrite: false, dropNextRead: false, mkdirFailIfExists: true };
+let mockNativeActive = 0;
+let mockNativeMaxConcurrent = 0;
+let nativeTimeline = [];
 let fetchHandler = function (options) {
   options.success({ code: 200, data: '' });
 };
@@ -18,6 +29,10 @@ let deviceHandler = function (options) {
   options.success(deviceInfo);
 };
 
+function u8len(str) {
+  return Buffer.byteLength(String(str == null ? '' : str), 'utf8');
+}
+
 function setFIT() {
   deviceInfo = { windowWidth: 408, windowHeight: 480, screenShape: 'rect', model: 'FIT 5 Pro', apiVersion: 23 };
   deviceHandler = function (options) { options.success(deviceInfo); };
@@ -26,8 +41,51 @@ function setROUND() {
   deviceInfo = { windowWidth: 466, windowHeight: 466, screenShape: 'circle', model: 'HUAWEI WATCH GT 6', apiVersion: 23 };
   deviceHandler = function (options) { options.success(deviceInfo); };
 }
-function clearStorage() {
+
+function clearPersisted() {
   Object.keys(storageData).forEach(function (k) { delete storageData[k]; });
+  Object.keys(fileData).forEach(function (k) { delete fileData[k]; });
+  Object.keys(fileDirs).forEach(function (k) { delete fileDirs[k]; });
+  storageOversizeAttempts.length = 0;
+  storageAllWrites.length = 0;
+  writePayloadBytes.length = 0;
+  readOptionLengths.length = 0;
+  fileCounters.mkdir = 0;
+  fileCounters.read = 0;
+  fileCounters.write = 0;
+  mockNativeActive = 0;
+  mockNativeMaxConcurrent = 0;
+  nativeTimeline = [];
+}
+
+// 全量清缓存：同时清 @system.storage、@system.file 虚拟磁盘、队列/摘要内存缓存（模拟全新安装）
+function clearStorage() {
+  clearPersisted();
+  Store._resetForTest();
+  fsq._reset();
+}
+
+function nativeBegin(tag) {
+  mockNativeActive += 1;
+  if (mockNativeActive > mockNativeMaxConcurrent) {
+    mockNativeMaxConcurrent = mockNativeActive;
+  }
+  nativeTimeline.push('S:' + tag);
+}
+
+// 严格校验：原生 I/O 完成且上一个回调（含业务回调）彻底返回后，才允许下一个原生调用开始
+function nativeEnd(tag, options, cb) {
+  if (fileControl.async) {
+    setTimeout(function () {
+      mockNativeActive -= 1;
+      nativeTimeline.push('E:' + tag);
+      cb();
+    }, fileControl.delay);
+    return;
+  }
+  mockNativeActive -= 1;
+  nativeTimeline.push('E:' + tag);
+  cb();
 }
 
 const mocks = {
@@ -52,8 +110,72 @@ const mocks = {
       options.success(value);
     },
     set(options) {
-      storageData[options.key] = options.value;
+      const v = String(options.value == null ? '' : options.value);
+      storageAllWrites.push({ key: options.key, bytes: u8len(v) });
+      // 复现 LiteWearable 真机特性：单值 >=128B 静默写失败（不报错、不落盘）
+      if (u8len(v) >= 128) {
+        storageOversizeAttempts.push(options.key);
+        options.success();
+        return;
+      }
+      storageData[options.key] = v;
       options.success();
+    }
+  },
+  '@system.file': {
+    mkdir(options) {
+      fileCounters.mkdir += 1;
+      const tag = 'mkdir:' + options.uri;
+      nativeBegin(tag);
+      nativeEnd(tag, options, function () {
+        if (fileDirs[options.uri] && fileControl.mkdirFailIfExists) {
+          if (options.fail) options.fail({ code: 202 });
+          return;
+        }
+        fileDirs[options.uri] = true;
+        if (options.success) options.success({});
+      });
+    },
+    readText(options) {
+      fileCounters.read += 1;
+      readOptionLengths.push(options.length);
+      const tag = 'read:' + options.uri;
+      nativeBegin(tag);
+      if (fileControl.dropNextRead) {
+        fileControl.dropNextRead = false;
+        // 模拟原生层丢失回调（触发看门狗兜底），仍清理 active 计数表示测试结束该挂起操作
+        setTimeout(function () {
+          mockNativeActive -= 1;
+          nativeTimeline.push('E:' + tag + ':dropped');
+        }, 20);
+        return;
+      }
+      nativeEnd(tag, options, function () {
+        if (Object.prototype.hasOwnProperty.call(fileData, options.uri)) {
+          let t = String(fileData[options.uri]);
+          if (options.length && t.length > options.length) {
+            t = t.substring(0, options.length);
+          }
+          if (options.success) options.success({ text: t });
+        } else if (options.fail) {
+          options.fail({ code: 204 });
+        }
+      });
+    },
+    writeText(options) {
+      fileCounters.write += 1;
+      writePayloadBytes.push(u8len(options.text));
+      const tag = 'write:' + options.uri;
+      nativeBegin(tag);
+      nativeEnd(tag, options, function () {
+        if (fileControl.failNextWrite) {
+          fileControl.failNextWrite = false;
+          if (options.fail) options.fail({ code: 200 });
+          return;
+        }
+        fileData[options.uri] = String(options.text == null ? '' : options.text);
+        if (options.success) options.success({});
+      });
     }
   },
   '@system.fetch': {
@@ -111,6 +233,7 @@ function instantiatePage(relativePath) {
 
 const Weather = common('weather');
 const Cities = common('cities');
+const fsq = common('fsq');
 const Store = common('store');
 const Session = common('session');
 const Net = common('net');
@@ -155,14 +278,16 @@ function batchFetchHandler(options) {
   }
 }
 
-// 将持久化完整预报缓存的时间戳改为指定毫秒前，用于验证过期后台刷新
-function ageWeatherCache(msAgo) {
-  const raw = String(storageData.wx_wcache_v1 || '');
+// 将持久化到 @system.file 的单城完整预报缓存时间戳改为指定毫秒前，用于验证过期后台刷新
+function ageWeatherCache(msAgo, name) {
+  const uri = Store.cityFileUri(name || '北京');
+  const raw = String(fileData[uri] || '');
+  if (!raw) return;
   const parts = raw.split(';');
   const top = parts[0].split('|');
   top[2] = String(new Date().getTime() - msAgo);
   parts[0] = top.join('|');
-  storageData.wx_wcache_v1 = parts.join(';');
+  fileData[uri] = parts.join(';');
 }
 
 /* ============================ 天气数据层 ============================ */
@@ -576,8 +701,11 @@ function seedBeijing(extra) {
   Layout._reset();
   clearStorage();
   setFIT();
+  fetchHandler = function (options) { options.success({ code: 200, data: openMeteo }); };
   Session.ensure(function () {});
-  Session.setWeather('北京', JSON.parse(JSON.stringify(fixtureData)));
+  const seedW = JSON.parse(JSON.stringify(fixtureData));
+  seedW.fetchedAt = new Date().getTime();
+  Session.setWeather('北京', seedW);
   Session.setActive('北京');
   Session.openDetail(0);
   if (typeof extra === 'function') extra();
@@ -609,6 +737,9 @@ equal('home row1 day', home.rows[1].dayText, '明天');
 equal('home row1 temp', home.rows[1].tempText, '-1°/-9°');
 equal('home row2 day', home.rows[2].dayText, '周六');
 test('home status has 更新', home.statusText.indexOf(' 更新') > 0);
+test('home persists full forecast to @system.file', String(fileData[Store.cityFileUri('北京')] || '').indexOf('1|北京|') === 0);
+test('home persists summary to sum.txt file', String(fileData[Store.F_SUM] || '').indexOf('北京|') === 0);
+test('home never writes weather cache into storage', storageData.wx_wcache_v1 === undefined && storageData.wx_wsum_v1 === undefined);
 test('home fetch used beijing coordinates', fetchCalls.some(function (u) {
   return u.indexOf('latitude=39.90&longitude=116.41') > 0;
 }));
@@ -623,10 +754,10 @@ test('home fetch used shanghai coordinates', fetchCalls.some(function (u) {
 fetchHandler = function (options) { options.success({ code: 500, data: '' }); };
 home.onRefresh();
 equal('home cached failure keeps rows', home.hasRows, true);
-equal('home cached failure status', home.statusText, '更新失败');
+equal('home cached failure status', home.statusText, '缓存 ' + fixtureData.updatedAt);
 home.switchCity(1);
 equal('home switched to 广州', home.cityName, '广州');
-equal('home empty failure title', home.stateTitle, '暂无法获取天气');
+equal('home empty failure title', home.stateTitle, '获取天气失败');
 equal('home empty failure sub', home.stateSub, '广州 · 服务器 500');
 test('home empty failure shows retry & hides rows', home.showRetry === true && home.hasRows === false && home.hasWeather === false);
 equal('home empty temp placeholder', home.tempText, '--°');
@@ -686,7 +817,7 @@ const cities = instantiatePage('entry/src/main/js/MainAbility/pages/cities/citie
 cities.onInit();
 cities.onShow();
 equal('cities rows = 3', cities.cityRows.length, 3);
-equal('cities row0 active & sub', cities.cityRows[0].name + '|' + cities.cityRows[0].subText, '北京|北京 · 当前');
+equal('cities row0 active & sub', cities.cityRows[0].name + '|' + cities.cityRows[0].subText, '北京|当前城市');
 equal('cities row0 temp', cities.cityRows[0].tempText, '-2°');
 equal('cities row0 hasTemp & icon', cities.cityRows[0].hasTemp + '|' + cities.cityRows[0].iconPath, 'true|/common/wx_cloudy.png');
 equal('cities row0 active card bg', cities.cityRows[0].cardBg, '#2C2C2E');
@@ -726,9 +857,9 @@ add.onShow();
 equal('add default list = hot 16', add.cityRows.length, 16);
 equal('add default section', add.sectionText, '热门城市 · 共 16 个');
 equal('add default filter label', add.filterLabel, '全部');
-equal('add 北京 status already added', add.cityRows[0].statusText + '|' + add.cityRows[0].statusColor, '已添加|#8C8C8C');
+equal('add 北京 status already added', add.cityRows[0].statusText + '|' + add.cityRows[0].statusColor, '已添加|#B3B3B8');
 equal('add 深圳 status plus', add.cityRows[3].statusText + '|' + add.cityRows[3].statusColor, '+|#0091FF');
-equal('add sub line', add.cityRows[0].subText, 'beijing · 北京');
+equal('add sub line uses province', add.cityRows[0].subText, '北京');
 add.onFilterTap();
 test('letters overlay opens with 3 pages', add.showLetters === true &&
   add.letterPage0.length === 9 && add.letterPage1.length === 9 && add.letterPage2.length === 9);
@@ -736,7 +867,7 @@ equal('letters page0 first/last', add.letterPage0[0].label + add.letterPage0[8].
 equal('letters page1 first/last', add.letterPage1[0].label + add.letterPage1[8].label, 'JR');
 equal('letters page2 last is 全部 selected', add.letterPage2[8].label + '|' + add.letterPage2[8].letter + '|' + add.letterPage2[8].bg, '全部||#0091FF');
 test('letters cells positioned on 3x3 grid', add.letterPage0[0].left === 32 && add.letterPage0[1].left === 152 &&
-  add.letterPage0[3].left === 32 && add.letterPage0[3].top === 108);
+  add.letterPage0[3].left === 32 && add.letterPage0[3].top === 100);
 add.onLetterChange({ index: 2 });
 test('letter page change updates dots', add.letterPage === 2 && add.ldot3Bg === '#FFFFFF' && add.ldot1Bg === '#4A4A4E');
 add.onLetterTap(0, 1);
@@ -746,7 +877,10 @@ equal('letter B label', add.filterLabel, 'B');
 equal('letter B section', add.sectionText, '首字母 B · 共 22 个城市');
 equal('letter B rows 22', add.cityRows.length, 22);
 test('letter B includes 北京 as added', add.cityRows.some(function (r) { return r.name === '北京' && r.statusText === '已添加'; }));
-test('letter B all pinyin starts with b', add.cityRows.every(function (r) { return r.subText.charAt(0) === 'b'; }));
+test('letter B all rows have initial B and province sub', add.cityRows.every(function (r) {
+  const c = Cities.find(r.name);
+  return c && c.initial === 'B' && r.subText === c.prov;
+}));
 const firstNewIdx = add.cityRows.findIndex(function (r) { return r.statusText === '+'; });
 test('letter B has non-added city', firstNewIdx >= 0);
 const firstNewName = add.cityRows[firstNewIdx].name;
@@ -785,7 +919,7 @@ addR.onInit();
 addR.onShow();
 addR.onFilterTap();
 test('round add letters grid uses round coords', addR.letterPage0[0].left === 73 && addR.letterPage0[1].left === 185 &&
-  addR.letterPage0[3].top === 120);
+  addR.letterPage0[3].top === 95);
 addR.onHide();
 
 /* ---- 设置 FIT ---- */
@@ -795,7 +929,7 @@ mocks['@system.router'].history.length = 0;
 const settings = instantiatePage('entry/src/main/js/MainAbility/pages/settings/settings.js');
 settings.onInit();
 settings.onShow();
-equal('settings version line', settings.versionText, '轻鸿天气 v1.0.2 (1002)');
+equal('settings version line', settings.versionText, '轻鸿天气 v1.0.3 (1003)');
 equal('settings default unit c selected', settings.cBg + '|' + settings.fBg, '#0091FF|#1C1C1E');
 equal('settings default keepOn selected', settings.onBg + '|' + settings.offBg, '#0091FF|#1C1C1E');
 test('settings show applies keep-screen-on', brightnessMock.keep === true);
@@ -827,24 +961,32 @@ equal('detail city', detail.cityName, '北京');
 equal('detail cond & icon', detail.condText + '|' + detail.iconPath, '阴|/common/wx_cloudy.png');
 equal('detail range', detail.rangeText, '最高 0°  最低 -5°');
 equal('detail pop', detail.popText, '降水概率 0%');
-equal('detail metrics count', detail.metricRows.length, 7);
-equal('detail metric labels', detail.metricRows.map(function (m) { return m.label; }).join(','),
-  '体感温度,相对湿度,降水量,风向风速,最大风速,气压,紫外线');
+equal('detail metric count (page 0)', detail.metricRows.length, 4);
+equal('detail extra metric count (page 1)', detail.extraRows.length, 3);
+equal('detail metric labels page 0', detail.metricRows.map(function (m) { return m.label; }).join(','),
+  '体感温度,相对湿度,降水量,紫外线');
+equal('detail metric labels page 1', detail.extraRows.map(function (m) { return m.label; }).join(','),
+  '风向风速,最大风速,气压');
 equal('detail metric feels', detail.metricRows[0].value, '-4° / -9°');
 equal('detail metric humidity range', detail.metricRows[1].value, '33% ~ 66%');
 equal('detail metric precip', detail.metricRows[2].value, '0.0 mm · 0%');
-test('detail metric wind', detail.metricRows[3].value.indexOf('东南风 ') === 0 && detail.metricRows[3].value.indexOf(' km/h') > 0);
-equal('detail metric windMax', detail.metricRows[4].value, '9 km/h');
-equal('detail metric pressure', detail.metricRows[5].value, '1026 hPa');
-equal('detail metric uv', detail.metricRows[6].value, '2.2 低');
-equal('detail metric FIT tops', detail.metricRows[0].top + ',' + detail.metricRows[6].top, '198,402');
+equal('detail metric uv on page 0', detail.metricRows[3].value, '2.2 低');
+test('detail metric wind on extraRows', detail.extraRows[0].value.indexOf('东南风 ') === 0 && detail.extraRows[0].value.indexOf(' km/h') > 0);
+equal('detail metric windMax on extraRows', detail.extraRows[1].value, '9 km/h');
+equal('detail metric pressure on extraRows', detail.extraRows[2].value, '1026 hPa');
+equal('detail metric FIT tops page 0', detail.metricRows[0].top + ',' + detail.metricRows[3].top, '244,370');
+equal('detail metric FIT tops page 1', detail.extraRows[0].top + ',' + detail.extraRows[2].top, '136,256');
 equal('detail hourly count', detail.hourRows.length, 8);
 equal('detail hour0', detail.hourRows[0].time + '|' + detail.hourRows[0].tempText + '|' + detail.hourRows[0].popText, '00:00|-2°|0%');
 equal('detail hour0 icon', detail.hourRows[0].iconPath, '/common/wx_cloudy.png');
-equal('detail hour FIT tops', detail.hourRows[0].top + ',' + detail.hourRows[7].top, '132,370');
+equal('detail hour FIT tops', detail.hourRows[0].top + ',' + detail.hourRows[7].top, '120,342');
+equal('detail hour FIT lefts', detail.hourRows[0].left + ',' + detail.hourRows[1].left, '28,212');
 equal('detail sun text', detail.sunText, '日出 07:33 · 日落 16:54');
+equal('detail sunrise/sunset split', detail.sunriseText + '|' + detail.sunsetText, '07:33|16:54');
 detail.onDetailChange({ index: 1 });
-test('detail page 1 dots update', detail.detailPage === 1 && detail.dot2Bg === '#FFFFFF' && detail.dot1Bg === '#4A4A4E');
+test('detail page 1 dots update', detail.detailPage === 1 && detail.dot2Bg === '#FFFFFF' && detail.dot1Bg === '#4A4A4E' && detail.dot3Bg === '#4A4A4E');
+detail.onDetailChange({ index: 2 });
+test('detail page 2 dot3 active', detail.detailPage === 2 && detail.dot3Bg === '#FFFFFF' && detail.dot3W === 18);
 detail.nextDay();
 equal('detail next day title', detail.titleText, '周五 12/25');
 equal('detail next day stored', Session.getDetail().day, 1);
@@ -881,9 +1023,11 @@ const detailR = instantiatePage('entry/src/main/js/MainAbility/pages/detail_r/de
 detailR.onInit();
 detailR.onShow();
 equal('round detail title', detailR.titleText, '周四 12/24');
-equal('round detail metrics 7 rows', detailR.metricRows.length, 7);
-equal('round detail metric tops', detailR.metricRows[0].top + ',' + detailR.metricRows[6].top, '230,380');
-equal('round detail hour tops', detailR.hourRows[0].top + ',' + detailR.hourRows[7].top, '150,360');
+equal('round detail metrics page 0 (4 rows)', detailR.metricRows.length, 4);
+equal('round detail extra metrics page 1 (3 rows)', detailR.extraRows.length, 3);
+equal('round detail metric tops page 0', detailR.metricRows[0].top + ',' + detailR.metricRows[3].top, '228,345');
+equal('round detail metric tops page 1', detailR.extraRows[0].top + ',' + detailR.extraRows[2].top, '124,236');
+equal('round detail hour tops', detailR.hourRows[0].top + ',' + detailR.hourRows[7].top, '124,316');
 equal('round detail hour0 time', detailR.hourRows[0].time, '00:00');
 detailR.onHide();
 
@@ -908,25 +1052,32 @@ citiesR.onHide();
 const settingsR = instantiatePage('entry/src/main/js/MainAbility/pages/settings_r/settings_r.js');
 settingsR.onInit();
 settingsR.onShow();
-equal('round settings version', settingsR.versionText, '轻鸿天气 v1.0.2 (1002)');
+equal('round settings version', settingsR.versionText, '轻鸿天气 v1.0.3 (1003)');
 settingsR.onUnitF();
 equal('round settings unit F sync', settingsR.fBg, '#0091FF');
 settingsR.onUnitC();
 settingsR.onHide();
 
-/* ---- 空数据详情降级 ---- */
+/* ---- 空数据详情降级与重试 ---- */
 Session._reset();
 Layout._reset();
 setFIT();
 clearStorage();
+fetchHandler = function (options) { options.success({ code: 500, data: '' }); };
 Session.ensure(function () {});
 Session.openDetail(0);
 const emptyDetail = instantiatePage('entry/src/main/js/MainAbility/pages/detail/detail.js');
 emptyDetail.onInit();
 emptyDetail.onShow();
 equal('detail no data fetch failure title', emptyDetail.titleText, '加载失败');
-equal('detail no data fetch failure sub', emptyDetail.condText, '请返回首页重试');
-test('detail no data has no rows', emptyDetail.hasData === false && emptyDetail.metricRows.length === 0 && emptyDetail.hourRows.length === 0);
+equal('detail no data failure cond', emptyDetail.condText, '加载失败');
+equal('detail no data failure stateSub', emptyDetail.stateSub, '请检查网络后重试');
+test('detail no data has retry and no rows', emptyDetail.hasData === false && emptyDetail.showRetry === true &&
+  emptyDetail.metricRows.length === 0 && emptyDetail.extraRows.length === 0 && emptyDetail.hourRows.length === 0);
+fetchHandler = function (options) { options.success({ code: 200, data: openMeteo }); };
+emptyDetail.onRetry();
+test('detail retry recovers from network failure', emptyDetail.hasData === true && emptyDetail.metricRows.length === 4 &&
+  emptyDetail.extraRows.length === 3 && emptyDetail.hourRows.length === 8 && emptyDetail.showRetry === false);
 emptyDetail.onHide();
 
 /* ---- v1.0.1 跨页状态交接（LiteWearable 多页运行时内存不共享） ---- */
@@ -957,16 +1108,18 @@ fetchHandler = function (options) { options.success({ code: 200, data: openMeteo
 const homeX = instantiatePage('entry/src/main/js/MainAbility/pages/index/index.js');
 homeX.onInit();
 homeX.onShow();
-test('home refresh persists summary to storage', String(storageData.wx_wsum_v1 || '').indexOf('北京|-1.6|/common/wx_cloudy.png|') === 0);
-test('home refresh persists full weather cache', String(storageData.wx_wcache_v1 || '').indexOf('1|北京|') === 0 &&
-  String(storageData.wx_wcache_v1 || '').length < 3000);
+test('home refresh persists summary to sum.txt file', String(fileData[Store.F_SUM] || '').indexOf('北京|-1.6|/common/wx_cloudy.png|') === 0);
+test('home refresh persists full weather cache to per-city file',
+  String(fileData[Store.cityFileUri('北京')] || '').indexOf('1|北京|') === 0 &&
+  u8len(fileData[Store.cityFileUri('北京')] || '') < 3600);
 homeX.onDayTap(3);
 equal('day tap persists detail handoff city|day', storageData.wx_detail_v1, '北京|3');
 equal('day tap routes detail after save', mocks['@system.router'].history.slice(-1)[0], 'pages/detail/detail');
 homeX.onHide();
 
-// 模拟新页面运行时：清空 globalThis.__wxState 与 Layout 缓存，仅保留 @system.storage
+// 模拟新页面运行时：清空 globalThis.__wxState 与 Layout/摘要内存缓存，仅保留 @system.storage 与 @system.file
 Session._reset();
+Store._resetForTest();
 Layout._reset();
 setFIT();
 fetchCalls.length = 0;
@@ -975,7 +1128,7 @@ detailX.onInit();
 detailX.onShow();
 equal('cross-page detail reads handoff city', detailX.cityName, '北京');
 equal('cross-page detail reads handoff day', detailX.titleText, '周日 12/27');
-equal('cross-page detail rendered metrics from cache', detailX.metricRows.length + '|' + detailX.hourRows.length, '7|8');
+equal('cross-page detail rendered metrics from file cache', detailX.metricRows.length + '|' + detailX.extraRows.length + '|' + detailX.hourRows.length, '4|3|8');
 equal('cross-page detail cond from fixture', detailX.condText, fixtureData.days[3].text);
 test('cross-page detail renders from persisted cache without network', fetchCalls.length === 0 && detailX.hasData === true);
 detailX.onHide();
@@ -988,6 +1141,7 @@ setFIT();
 Session.ensure(function () {});
 Session.setActive('北京');
 Session.setWeather('北京', JSON.parse(JSON.stringify(fixtureData)));
+fetchHandler = function (options) { options.success({ code: 200, data: openMeteo }); };
 Store.saveDetail('上海', 0);
 Session._reset();
 Layout._reset();
@@ -1017,22 +1171,24 @@ const detailFail = instantiatePage('entry/src/main/js/MainAbility/pages/detail/d
 detailFail.onInit();
 detailFail.onShow();
 equal('detail auto fetch failure title', detailFail.titleText, '加载失败');
-equal('detail auto fetch failure sub', detailFail.condText, '请返回首页重试');
+equal('detail auto fetch failure cond', detailFail.condText, '加载失败');
+equal('detail auto fetch failure stateSub', detailFail.stateSub, '请检查网络后重试');
 const failUrlsBefore = fetchCalls.length;
 detailFail.rebuild();
 equal('detail failure does not refetch on rebuild', fetchCalls.length, failUrlsBefore);
 detailFail.onHide();
 
 /* ---- 城市页跨页读取摘要 & 增量轻量刷新 ---- */
-// 接续 homeX 场景：storage 中已有北京摘要，上海/广州缺失
+// sum.txt 文件中已有北京摘要，上海/广州缺失
 fetchHandler = batchFetchHandler;
 clearStorage();
 Session._reset();
 Layout._reset();
 setFIT();
-Session.ensure(function () {});
 Store.mergeSummary('北京', -1.6, '/common/wx_cloudy.png', '08:00', new Date().getTime(), function () {});
+test('summary merged into sum.txt file', String(fileData[Store.F_SUM] || '').indexOf('北京|-1.6|') >= 0);
 Session._reset();
+Store._resetForTest();
 Layout._reset();
 setFIT();
 fetchCalls.length = 0;
@@ -1048,26 +1204,30 @@ test('cities batch request includes both missing cities and excludes fresh', cur
   curFetches[0].indexOf('longitude=121.47,113.28') > 0 && curFetches[0].indexOf('latitude=39.90') < 0 &&
   curFetches[0].indexOf('hourly=') < 0 && curFetches[0].indexOf('daily=') < 0);
 equal('cities refreshed missing temps', citiesX.cityRows[1].tempText + '|' + citiesX.cityRows[2].tempText, '-2°|-2°');
-test('cities refreshed summaries persisted', String(storageData.wx_wsum_v1 || '').indexOf('上海|-1.6|') >= 0 &&
-  String(storageData.wx_wsum_v1 || '').indexOf('广州|-1.6|') >= 0);
+test('cities refreshed summaries persisted to sum.txt', String(fileData[Store.F_SUM] || '').indexOf('上海|-1.6|') >= 0 &&
+  String(fileData[Store.F_SUM] || '').indexOf('广州|-1.6|') >= 0);
 citiesX.onHide();
 
-// 再次进入全新运行时：无内存天气且断网，也能从持久化摘要显示温度与图标
+// 再次进入全新运行时：无内存天气（含摘要内存缓存）且断网，也能从 sum.txt 文件显示温度与图标且不请求网络
 Session._reset();
+Store._resetForTest();
 Layout._reset();
 setFIT();
-fetchHandler = function (options) { options.success({ code: 500, data: '' }); };
+fetchHandler = function (options) { options.fail({}, 0); };
+fetchCalls.length = 0;
 const citiesCold = instantiatePage('entry/src/main/js/MainAbility/pages/cities/cities.js');
 citiesCold.onInit();
 citiesCold.onShow();
 equal('cities cold runtime shows persisted temps when offline', citiesCold.cityRows.map(function (r) { return r.tempText; }).join(','), '-2°,-2°,-2°');
 test('cities cold runtime persisted icons', citiesCold.cityRows.every(function (r) { return r.hasTemp === true && r.iconPath === '/common/wx_cloudy.png'; }));
+equal('cities cold runtime fresh summaries need zero network', fetchCalls.length, 0);
 citiesCold.onHide();
 
 // 圆屏城市页同样从持久化摘要显示
 Layout._reset();
 setROUND();
 Session._reset();
+Store._resetForTest();
 const citiesRoundX = instantiatePage('entry/src/main/js/MainAbility/pages/cities_r/cities_r.js');
 citiesRoundX.onInit();
 citiesRoundX.onShow();
@@ -1085,6 +1245,7 @@ homeY.onInit();
 homeY.onShow();
 homeY.onHide();
 Session._reset();
+Store._resetForTest();
 Layout._reset();
 setFIT();
 fetchHandler = batchFetchHandler;
@@ -1105,7 +1266,7 @@ Store.mergeSummaries([
   { name: '北京', temp: 1.2, iconPath: '/a.png', updatedAt: '08:00', ts: 100 },
   { name: '上海', temp: 2.3, iconPath: '/b.png', updatedAt: '08:01', ts: 200 }
 ], function (ok) { batchMergeOk = ok; });
-const mergedSum = Store.parseSummaries(storageData.wx_wsum_v1);
+const mergedSum = Store.parseSummaries(fileData[Store.F_SUM]);
 test('mergeSummaries writes multiple summaries once', batchMergeOk === true && mergedSum['北京'].temp === 1.2 &&
   mergedSum['上海'].temp === 2.3 && mergedSum['上海'].ts === 200);
 
@@ -1125,12 +1286,14 @@ const homeWarm = instantiatePage('entry/src/main/js/MainAbility/pages/index/inde
 homeWarm.onInit();
 homeWarm.onShow();
 equal('home warm first run fetches once', fetchCalls.length, 1);
-test('home warm stores full cache after fetch', String(storageData.wx_wcache_v1 || '').indexOf('1|北京|') === 0);
-const cacheBeijingRaw = storageData.wx_wcache_v1;
+const bjFileKey = Store.cityFileUri('北京');
+test('home warm stores full cache to @system.file after fetch', String(fileData[bjFileKey] || '').indexOf('1|北京|') === 0);
+const cacheBeijingRaw = fileData[bjFileKey];
 homeWarm.onHide();
 
 // 全新运行时再次进入首页：15 分钟内直接读持久化完整预报，零网络请求
 Session._reset();
+Store._resetForTest();
 Layout._reset();
 setFIT();
 fetchCalls.length = 0;
@@ -1147,11 +1310,13 @@ test('home switch back to fresh memory city reuses cache', homeReenter.cityName 
   fetchCalls.length === 1 && homeReenter.tempText === '-2°');
 homeReenter.onHide();
 
-// 缓存过期：先秒开旧数据 + 后台刷新；刷新失败保留旧数据并标注更新失败
+// 缓存过期：先秒开旧数据 + 后台刷新；刷新失败保留旧数据并标注「缓存 HH:MM」
 Session._reset();
+Store._resetForTest();
 Layout._reset();
 setFIT();
-storageData.wx_wcache_v1 = cacheBeijingRaw;
+Store.saveActive('北京');
+fileData[bjFileKey] = cacheBeijingRaw;
 ageWeatherCache(16 * 60 * 1000);
 let pendingStale = null;
 fetchHandler = function (options) { pendingStale = options; };
@@ -1167,21 +1332,23 @@ fetchCalls.length = 0;
 homeStale.onRefresh();
 test('home manual refresh while slow fetch in flight does not restart', fetchCalls.length === 0 && Net.isBusy() === true);
 pendingStale.success({ code: 500, data: '' });
-test('home stale refresh failure keeps cached rows', homeStale.hasRows === true && homeStale.tempText === '-2°' &&
-  homeStale.statusText === '更新失败' && Net.isBusy() === false);
+test('home stale refresh failure keeps cached rows with offline label', homeStale.hasRows === true && homeStale.tempText === '-2°' &&
+  homeStale.statusText.indexOf('缓存 ') === 0 && Net.isBusy() === false);
 homeStale.onHide();
 
 // 缓存过期后台刷新成功：更新内存/持久化缓存时间戳
 Session._reset();
+Store._resetForTest();
 Layout._reset();
 setFIT();
+Store.saveActive('北京');
 ageWeatherCache(16 * 60 * 1000);
 fetchHandler = function (options) { options.success({ code: 200, data: openMeteo }); };
 fetchCalls.length = 0;
 const homeStaleOk = instantiatePage('entry/src/main/js/MainAbility/pages/index/index.js');
 homeStaleOk.onInit();
 homeStaleOk.onShow();
-const cacheTsAfter = Number(String(storageData.wx_wcache_v1 || '').split('|')[2]);
+const cacheTsAfter = Number(String(fileData[bjFileKey] || '').split('|')[2]);
 test('home stale refresh success refreshes cache timestamp', fetchCalls.length === 1 && homeStaleOk.rows.length === 7 &&
   homeStaleOk.statusText.indexOf('更新失败') < 0 && (new Date().getTime() - cacheTsAfter) < 5000);
 homeStaleOk.onHide();
@@ -1189,6 +1356,7 @@ homeStaleOk.onHide();
 // 详情页：过期缓存先渲染 + 后台刷新，失败保留已显示数据
 Store.saveDetail('北京', 0);
 Session._reset();
+Store._resetForTest();
 Layout._reset();
 setFIT();
 ageWeatherCache(16 * 60 * 1000);
@@ -1199,25 +1367,29 @@ const detailStale = instantiatePage('entry/src/main/js/MainAbility/pages/detail/
 detailStale.onInit();
 detailStale.onShow();
 test('detail stale cache renders immediately while background refresh', detailStale.hasData === true &&
-  detailStale.metricRows.length === 7 && detailStale.hourRows.length === 8 && fetchCalls.length === 1 && Net.isBusy() === true);
+  detailStale.metricRows.length === 4 && detailStale.extraRows.length === 3 &&
+  detailStale.hourRows.length === 8 && fetchCalls.length === 1 && Net.isBusy() === true);
 pendingDetail.success({ code: 500, data: '' });
 test('detail background refresh failure keeps cached metrics', detailStale.hasData === true &&
-  detailStale.metricRows.length === 7 && detailStale.hourRows.length === 8 && detailStale.titleText === '周四 12/24');
+  detailStale.metricRows.length === 4 && detailStale.extraRows.length === 3 &&
+  detailStale.hourRows.length === 8 && detailStale.titleText === '周四 12/24');
 detailStale.onHide();
 
 // 详情页：过期缓存后台刷新成功并更新持久化缓存
 Session._reset();
+Store._resetForTest();
 Layout._reset();
 setFIT();
+Store.saveDetail('北京', 0);
 ageWeatherCache(16 * 60 * 1000);
 fetchHandler = function (options) { options.success({ code: 200, data: openMeteo }); };
 fetchCalls.length = 0;
 const detailStaleOk = instantiatePage('entry/src/main/js/MainAbility/pages/detail/detail.js');
 detailStaleOk.onInit();
 detailStaleOk.onShow();
-const detailCacheTs = Number(String(storageData.wx_wcache_v1 || '').split('|')[2]);
+const detailCacheTs = Number(String(fileData[bjFileKey] || '').split('|')[2]);
 test('detail background refresh success updates cache', fetchCalls.length === 1 &&
-  detailStaleOk.metricRows.length === 7 && detailStaleOk.hourRows.length === 8 &&
+  detailStaleOk.metricRows.length === 4 && detailStaleOk.extraRows.length === 3 && detailStaleOk.hourRows.length === 8 &&
   (new Date().getTime() - detailCacheTs) < 5000);
 detailStaleOk.onHide();
 
@@ -1225,8 +1397,8 @@ detailStaleOk.onHide();
 const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'entry/src/main/config.json'), 'utf8'));
 equal('bundleName', config.app.bundleName, 'com.liteharmony.weather');
 equal('vendor', config.app.vendor, 'liteharmony');
-equal('versionName', config.app.version.name, '1.0.2');
-equal('versionCode', config.app.version.code, 1002);
+equal('versionName', config.app.version.name, '1.0.3');
+equal('versionCode', config.app.version.code, 1003);
 equal('api compatible 10', config.app.apiVersion.compatible, 40000010);
 equal('api target 10', config.app.apiVersion.target, 40000010);
 equal('deviceType', config.module.deviceType.join(','), 'liteWearable');
@@ -1247,7 +1419,13 @@ test('app.js exists', fs.existsSync(path.join(MAIN, 'app.js')));
 const wxIcons = ['sun', 'moon', 'partly', 'partly_night', 'cloudy', 'fog', 'drizzle', 'rain', 'heavy_rain', 'thunder', 'snow', 'sleet'];
 const uiIcons = ['ic_back', 'ic_plus', 'ic_minus', 'ic_cities', 'ic_settings', 'ic_chevron_down'];
 wxIcons.forEach(function (n) {
-  test('weather icon ' + n + '.png exists', fs.existsSync(path.join(COMMON, 'wx_' + n + '.png')));
+  const p = path.join(COMMON, 'wx_' + n + '.png');
+  test('weather icon ' + n + '.png exists', fs.existsSync(p));
+  if (fs.existsSync(p)) {
+    const buf = fs.readFileSync(p);
+    test('weather icon ' + n + '.png is 128x128 RGBA non-empty (' + buf.length + ' B)',
+      buf.length > 1024 && buf.readUInt32BE(16) === 128 && buf.readUInt32BE(20) === 128 && buf[25] === 6);
+  }
 });
 uiIcons.forEach(function (n) {
   test('ui icon ' + n + '.png exists', fs.existsSync(path.join(COMMON, n + '.png')));
@@ -1259,8 +1437,8 @@ test('entry media icons exist', fs.existsSync(path.join(ROOT, 'entry/src/main/re
   fs.existsSync(path.join(ROOT, 'entry/src/main/resources/base/media/icon_small.png')));
 const appJson = fs.readFileSync(path.join(ROOT, 'AppScope/app.json5'), 'utf8');
 test('AppScope app.json5 declares weather bundle', appJson.indexOf('com.liteharmony.weather') >= 0);
-test('AppScope version 1.0.2 (1002)', appJson.indexOf('"versionName": "1.0.2"') >= 0 &&
-  appJson.indexOf('"versionCode": 1002') >= 0);
+test('AppScope version 1.0.3 (1003)', appJson.indexOf('"versionName": "1.0.3"') >= 0 &&
+  appJson.indexOf('"versionCode": 1003') >= 0);
 const appStrings = fs.readFileSync(path.join(ROOT, 'AppScope/res/element/string.json'), 'utf8');
 test('AppScope app_name is 轻鸿天气', appStrings.indexOf('轻鸿天气') >= 0);
 const entryStrings = fs.readFileSync(path.join(ROOT, 'entry/src/main/resources/base/element/string.json'), 'utf8');
@@ -1309,13 +1487,592 @@ forbidden.forEach(function (item) {
 });
 equal('no input component usage in page scripts', forbiddenHits, 0);
 
-console.log('');
-console.log('max page source size: ' + maxPageSource + ' B');
-console.log('');
-if (failed) {
-  console.error('FAILED ' + failed + ' / ' + (passed + failed));
-  process.exit(1);
-} else {
-  console.log('ALL PASSED ' + passed + ' / ' + (passed + failed));
-  process.exit(0);
+/* ============================ v1.0.3 新增：UI 可读性 / 居中公式 / 触控与几何静态审计 ============================ */
+function parseCss(text) {
+  const map = {};
+  const re = /\.([a-zA-Z0-9_-]+)\s*\{([^}]*)\}/g;
+  let m;
+  while ((m = re.exec(text))) {
+    const props = {};
+    m[2].split(';').forEach(function (pair) {
+      const idx = pair.indexOf(':');
+      if (idx > 0) props[pair.slice(0, idx).trim()] = pair.slice(idx + 1).trim();
+    });
+    map[m[1]] = Object.assign(map[m[1]] || {}, props);
+  }
+  return map;
 }
+function cssBox(map, names) {
+  const out = {};
+  (Array.isArray(names) ? names : [names]).forEach(function (n) {
+    const p = map[n] || {};
+    Object.keys(p).forEach(function (k) { out[k] = p[k]; });
+  });
+  return out;
+}
+function px(v) {
+  return parseFloat(String(v || '0'));
+}
+
+const centerPairs = {
+  'index/index': [['retry-button', 'retry-text'], ['title-hot', 'city-title']],
+  'index_r/index_r': [['retry-button', 'retry-text'], ['title-hot', 'city-title']],
+  'detail/detail': [['d-retry', 'd-retry-text']],
+  'detail_r/detail_r': [['d-retry', 'd-retry-text']],
+  'cities/cities': [['confirm-btn', 'confirm-btn-text'], ['toast', 'toast-text']],
+  'cities_r/cities_r': [['confirm-btn', 'confirm-btn-text'], ['toast', 'toast-text']],
+  'add/add': [['letter-cell', 'letter-text'], ['toast', 'toast-text']],
+  'add_r/add_r': [['letter-cell', 'letter-text'], ['toast', 'toast-text']],
+  'settings/settings': [['seg', 'seg-text']],
+  'settings_r/settings_r': [['seg', 'seg-text']]
+};
+
+expectedPages.forEach(function (page) {
+  const shortKey = page.replace(/^pages\//, '');
+  const isR = page.indexOf('_r/') >= 0;
+  const minFont = isR ? 22 : 24;
+  const css = fs.readFileSync(path.join(MAIN, page + '.css'), 'utf8');
+  const hml = fs.readFileSync(path.join(MAIN, page + '.hml'), 'utf8');
+  const map = parseCss(css);
+  const sizes = [];
+  const fre = /font-size\s*:\s*(\d+)px/g;
+  let fm;
+  while ((fm = fre.exec(css))) sizes.push(Number(fm[1]));
+  test('UI font floor >= ' + minFont + 'px on all classes: ' + page,
+    sizes.length >= 5 && sizes.every(function (s) { return s >= minFont; }));
+  test('no font-weight/bold in CSS or HML: ' + page,
+    css.indexOf('font-weight') < 0 && hml.indexOf('font-weight') < 0 && hml.toLowerCase().indexOf('bold') < 0);
+  test('no bare text inside div (all text via <text>): ' + page, !/<div[^>]*>\s*[^<\s]/.test(hml));
+
+  (centerPairs[shortKey] || []).forEach(function (pair) {
+    const p = cssBox(map, pair[0]);
+    const t = cssBox(map, pair[1]);
+    const pw = px(p.width), ph = px(p.height);
+    const th = px(t.height), tlh = px(t['line-height']), tt = px(t.top);
+    test('centering formula exact (' + pair[0] + ' -> ' + pair[1] + '): ' + page,
+      px(t.left) === 0 && t['text-align'] === 'center' && px(t.width) === pw &&
+      th === tlh && Math.abs(tt - (ph - th) / 2) < 0.01);
+  });
+
+  // 触控热区
+  if (map['corner-hot']) {
+    test('corner touch hot >= 84x84: ' + page, px(map['corner-hot'].width) >= 84 && px(map['corner-hot'].height) >= 84);
+  }
+  if (map['nav-hot']) {
+    test('detail back touch hot >= 84x84 & placed after swiper: ' + page,
+      px(map['nav-hot'].width) >= 84 && px(map['nav-hot'].height) >= 84 &&
+      hml.indexOf('class="nav-hot"') > hml.indexOf('</swiper>'));
+  }
+  if (map['del-hot']) {
+    test('delete touch hot >= 84x84: ' + page, px(map['del-hot'].width) >= 84 && px(map['del-hot'].height) >= 84);
+  }
+  if (map['filter-hot']) {
+    test('filter touch hot >= 84px tall: ' + page, px(map['filter-hot'].height) >= 84);
+  }
+  if (map['seg-hot']) {
+    test('settings seg touch hot size: ' + page, isR
+      ? (px(map['seg-hot'].width) >= 88 && px(map['seg-hot'].height) >= 76)
+      : (px(map['seg-hot'].width) >= 108 && px(map['seg-hot'].height) >= 84));
+  }
+  if (map['day-hit']) {
+    test('home day row touch hot: ' + page, isR ? px(map['day-hit'].height) >= 74 : px(map['day-hit'].height) >= 84);
+  }
+  if (map['add-hit']) {
+    test('add row touch hot >= 84px tall: ' + page, px(map['add-hit'].height) >= 84);
+  }
+  if (map['city-main']) {
+    test('city main touch hot size: ' + page, isR ? px(map['city-main'].height) >= 88 : px(map['city-main'].height) >= 104);
+  }
+
+  if (!isR) {
+    // FIT 死区/纵向分区规范
+    if (map['nav-title']) {
+      test('FIT nav-title inside y24..72 title zone & safe column: ' + page,
+        px(map['nav-title'].top) >= 24 && (px(map['nav-title'].top) + px(map['nav-title'].height)) <= 72 &&
+        px(map['nav-title'].left) >= 104 && (px(map['nav-title'].left) + px(map['nav-title'].width)) <= 380);
+    }
+    if (map['corner-disc']) {
+      const hmlCornerMatch = hml.match(/class="corner-hot\s+([^"\s]+)"/);
+      const cornerCompanion = hmlCornerMatch ? hmlCornerMatch[1] : 'back-button';
+      const cornerHotPos = cssBox(map, ['corner-hot', cornerCompanion]);
+      test('FIT corner disc lands at (28,22): ' + page,
+        (px(cornerHotPos.left) + px(map['corner-disc'].left)) === 28 &&
+        (px(cornerHotPos.top) + px(map['corner-disc'].top)) === 22);
+    }
+    if (map['title-hot'] && map['city-button'] && map['settings-button']) {
+      const titleL = px(map['title-hot'].left), titleR = titleL + px(map['title-hot'].width);
+      test('FIT title-hot does not overlap left/right corner touch hots: ' + page,
+        titleL >= (px(map['city-button'].left) + px(map['city-button'].width)) &&
+        titleR <= px(map['settings-button'].left));
+    }
+    if (map['state-box'] && map['retry-button']) {
+      test('FIT home state box & retry inside safe y>=120, bottom<=455: ' + page,
+        px(map['state-box'].top) >= 120 &&
+        (px(map['state-box'].top) + px(map['retry-button'].top) + px(map['retry-button'].height)) <= 455);
+    }
+    if (map['confirm-btn']) {
+      test('FIT confirm buttons inside x[28,380] and bottom<=455: ' + page,
+        px(map['cancel-btn'].left) >= 28 &&
+        (px(map['delete-btn'].left) + px(map['delete-btn'].width)) <= 380 &&
+        (px(map['confirm-btn'].top) + px(map['confirm-btn'].height)) <= 455);
+    }
+    if (map['toast']) {
+      test('FIT toast above bottom fade band (bottom <= 436): ' + page,
+        (px(map['toast'].top) + px(map['toast'].height)) <= 436);
+    }
+    if (map['day-list'] && map['day-card'] && map['shader']) {
+      test('FIT home first day card fully above shader: ' + page,
+        (px(map['day-list'].top) + px(map['day-card'].height)) <= px(map['shader'].top));
+    }
+    if (map['city-list'] && map['city-card'] && map['city-item']) {
+      test('FIT cities first 2 cards fully above shader & 3rd peeks: ' + page,
+        (px(map['city-list'].top) + px(map['city-item'].height) + px(map['city-card'].height)) <= px(map['shader'].top) &&
+        (px(map['city-list'].top) + 2 * px(map['city-item'].height)) < px(map['shader'].top));
+    }
+    if (map['hour-row']) {
+      test('FIT detail hourly grid last row bottom <= 420 (above dots 442): ' + page,
+        (120 + 3 * 74 + px(map['hour-row'].height)) <= 442);
+    }
+  } else {
+    // GT 圆屏安全圆检查（圆心 233,233）
+    test('GT title horizontally centered on 233: ' + page, (function () {
+      const t = map['nav-title'] || cssBox(map, 'city-title');
+      const baseL = map['nav-title'] ? px(map['nav-title'].left) : (px(map['title-hot'].left) + px(map['city-title'].left));
+      return Math.abs((baseL + px(t.width) / 2) - 233) <= 2;
+    })());
+    if (map['toast']) {
+      test('GT toast above circle bottom fade: ' + page, (px(map['toast'].top) + px(map['toast'].height)) <= 430);
+    }
+  }
+});
+
+// FIT 死区圆抽检：首页 hero 图标右上角不在右上 r=64 死区圆内
+const fitHomeCss = parseCss(fs.readFileSync(path.join(MAIN, 'pages/index/index.css'), 'utf8'));
+const fitHeroIcon = cssBox(fitHomeCss, 'hero-icon');
+const iconR = px(fitHeroIcon.left) + px(fitHeroIcon.width), iconT = px(fitHeroIcon.top);
+test('FIT home hero-icon top-right corner outside r=64 dead-zone circle',
+  Math.hypot(iconR - 344, iconT - 64) >= 64);
+
+// GT 圆屏详情卡片外角距圆心 <222px（使用真实 detailR 计算出的网格坐标 + CSS 尺寸）
+const gtDetailCss = parseCss(fs.readFileSync(path.join(MAIN, 'pages/detail_r/detail_r.css'), 'utf8'));
+test('GT detail 8 hourly cards outer corners all inside r=222 safe circle', detailR.hourRows.length === 8 &&
+  detailR.hourRows.every(function (h) {
+    const r = gtDetailCss['hour-row'];
+    const right = h.left + px(r.width), bottom = h.top + px(r.height);
+    return Math.hypot(h.left - 233, h.top - 233) < 222 && Math.hypot(right - 233, bottom - 233) < 222 &&
+      Math.hypot(right - 233, h.top - 233) < 222 && Math.hypot(h.left - 233, bottom - 233) < 222;
+  }));
+test('GT detail metric value right edge (incl 16px right-align overshoot) inside r=222 circle', (function () {
+  const rowL = px(gtDetailCss['metric-row'].left);
+  const vL = px(gtDetailCss['metric-value'].left), vW = px(gtDetailCss['metric-value'].width), vH = px(gtDetailCss['metric-value'].height);
+  const allRows = detailR.metricRows.concat(detailR.extraRows);
+  const rightEdge = rowL + vL + vW + 16;
+  return allRows.length === 7 && allRows.every(function (m) {
+    const relTop = m.top + 2;
+    return Math.hypot(rightEdge - 233, relTop - 233) < 222 && Math.hypot(rightEdge - 233, (relTop + vH) - 233) < 222;
+  });
+})());
+
+// 详情 HML 去除小字堆叠、3 分页与圆点齐全
+expectedPages.filter(function (p) { return p.indexOf('detail') >= 0; }).forEach(function (page) {
+  const hml = fs.readFileSync(path.join(MAIN, page + '.hml'), 'utf8');
+  test('detail HML has 3 pages (metric/extra/hour) & 3 dots, no tiny sub-lines: ' + page,
+    hml.indexOf('item) in metricRows') >= 0 && hml.indexOf('item) in extraRows') >= 0 &&
+    hml.indexOf('item) in hourRows') >= 0 && hml.indexOf('dot3Bg') >= 0 &&
+    hml.indexOf('sunriseText') >= 0 && hml.indexOf('sunsetText') >= 0 &&
+    hml.indexOf('hour-cond') < 0 && hml.indexOf('hour-pop') < 0 && hml.indexOf('nav-city') < 0);
+});
+expectedPages.filter(function (p) { return p.indexOf('index') >= 0; }).forEach(function (page) {
+  const hml = fs.readFileSync(path.join(MAIN, page + '.hml'), 'utf8');
+  test('home HML omits tiny day-cond & status not clickable text link: ' + page,
+    hml.indexOf('day-cond') < 0 && hml.indexOf('class="status-text"') >= 0);
+});
+
+// for 循环数据源与 item 字段绑定审计（防 'in rows' vs 'cityRows' 静默空白回归）
+expectedPages.forEach(function (page) {
+  const hml = fs.readFileSync(path.join(MAIN, page + '.hml'), 'utf8');
+  const js = fs.readFileSync(path.join(MAIN, page + '.js'), 'utf8');
+  const re = /for="\{\{\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*([A-Za-z_$][\w$]*)\s*\)\s+in\s+([A-Za-z_$][\w$]*)\s*\}\}"/g;
+  let m;
+  let checked = 0;
+  let allOk = true;
+  while ((m = re.exec(hml))) {
+    checked += 1;
+    const itVar = m[2], arr = m[3];
+    const hasArr = new RegExp('\\b' + arr + '\\s*:\\s*\\[').test(js) || js.indexOf('this.' + arr + ' =') >= 0;
+    const start = m.index;
+    const nextFor = hml.indexOf('for="{{', start + 5);
+    const seg = hml.slice(start, nextFor > 0 ? nextFor : start + 1600);
+    const reP = new RegExp('\\b' + itVar + '\\.([A-Za-z_$][\\w$]*)', 'g');
+    let mp;
+    while ((mp = reP.exec(seg))) {
+      if (js.indexOf(mp[1] + ':') < 0) allOk = false;
+    }
+    if (!hasArr) allOk = false;
+  }
+  test('HML for-loop array and item props all exist in page JS: ' + page, allOk && (checked > 0 || page.indexOf('settings') >= 0));
+});
+test('cities/add list loops bind cityRows not missing rows', ['cities/cities', 'cities_r/cities_r', 'add/add', 'add_r/add_r'].every(function (p) {
+  const hml = fs.readFileSync(path.join(MAIN, 'pages/' + p + '.hml'), 'utf8');
+  return hml.indexOf('item) in cityRows') >= 0 && hml.indexOf('item) in rows') < 0;
+}));
+test('home hero-temp and hero-cond hidden when no weather (empty/error state clean)', ['index/index', 'index_r/index_r'].every(function (p) {
+  const hml = fs.readFileSync(path.join(MAIN, 'pages/' + p + '.hml'), 'utf8');
+  const tLine = hml.split('\n').filter(function (l) { return l.indexOf('class="hero-temp"') >= 0; })[0] || '';
+  const cLine = hml.split('\n').filter(function (l) { return l.indexOf('class="hero-cond"') >= 0; })[0] || '';
+  return tLine.indexOf('if="{{hasWeather}}"') >= 0 && cLine.indexOf('if="{{hasWeather}}"') >= 0;
+}));
+test('GT hourly grid starts below nav-hot touch area (39+84=123)', detailR.hourRows.length === 8 && detailR.hourRows[0].top >= 124);
+
+
+/* ============================ v1.0.3 新增：文件缓存 / storage <128B 守卫 / 多城隔离与离线冷启动 ============================ */
+setFIT();
+equal('fsq DIR is internal app sandbox', fsq.DIR, 'internal://app/wx');
+equal('fsq read length limit is 3600', fsq.READ_LEN, 3600);
+equal('fsq write budget is 3600 bytes', fsq.BUDGET, 3600);
+test('fsq.u8 matches Buffer.byteLength for mixed unicode', fsq.u8('aé中🌧') === u8len('aé中🌧') && fsq.u8('🌧') === 4);
+equal('fsq.u8 ascii', fsq.u8('abc'), 3);
+equal('fsq.u8 2-byte char', fsq.u8('é'), 2);
+equal('fsq.u8 3-byte CJK', fsq.u8('天'), 3);
+
+// 多城完整预报持久化（8 城各自不同温度/高低温，验证分城文件隔离与容量）
+clearStorage();
+const multiNames = ['北京', '上海', '广州', '深圳', '成都', '杭州', '西安', '南京'];
+const multiCities = multiNames.map(function (n) { return Cities.find(n); });
+const expectedTemps = {};
+const nowSeedTs = new Date().getTime();
+multiNames.forEach(function (name, i) {
+  const w = JSON.parse(JSON.stringify(fixtureData));
+  w.current.temp = 10 + i * 3;         // 10,13,16,19,22,25,28,31
+  w.current.feels = 8 + i * 3;
+  w.days[0].tmax = 14 + i * 2;
+  w.days[0].tmin = 4 + i * 2;
+  w.updatedAt = '0' + (8 + (i % 10)) + ':15';
+  expectedTemps[name] = w.current.temp;
+  Store.saveCityWeather(name, w, nowSeedTs, function () {});
+});
+Store.saveCities(multiCities);
+Store.saveActive('成都');
+const cityFiles = multiNames.map(function (n) { return String(fileData[Store.cityFileUri(n)] || ''); });
+test('8 city forecast files all exist and distinct', cityFiles.every(function (s) { return s.length > 500; }) &&
+  (new Set(cityFiles)).size === 8);
+test('every city forecast file < 3600B UTF-8 budget', cityFiles.every(function (s) { return u8len(s) <= 3600; }));
+test('8 distinct hash filenames have zero collision',
+  (new Set(multiNames.map(function (n) { return Store.cityFileUri(n); }))).size === 8);
+test('sum.txt summary file stores all 8 cities compactly',
+  u8len(fileData[Store.F_SUM] || '') > 50 && u8len(fileData[Store.F_SUM] || '') < 1200 &&
+  Object.keys(Store.parseSummaries(fileData[Store.F_SUM] || '')).length === 8);
+test('cities.txt stores 8-city list (exceeds storage 128B so must live in file)',
+  u8len(fileData[Store.F_CITIES] || '') > 128 && Store.parseCities(fileData[Store.F_CITIES]).length === 8);
+test('storage never holds weather or city list blobs',
+  storageData.wx_wcache_v1 === undefined && storageData.wx_wsum_v1 === undefined && storageData.wx_cities_v1 === undefined);
+test('all storage writes during 8-city seeding <= 110B and zero silent-drop attempts',
+  storageAllWrites.length > 0 && storageAllWrites.every(function (w) { return w.bytes <= 110; }) && storageOversizeAttempts.length === 0);
+
+// Store 自身 storage 写入硬守卫：>110B 直接拒绝且不调用原生 storage.set
+let guardOk = true;
+const stWritesBefore = storageAllWrites.length;
+Store.saveDetail(new Array(40).join('长'), 1, function (ok) { guardOk = ok; });
+equal('Store rejects storage write >110B with done(false)', guardOk, false);
+equal('Store >110B rejection never calls native storage.set', storageAllWrites.length, stWritesBefore);
+
+// 断网 / 未连手机冷启动：fresh 文件缓存零网络直接显示
+const offlineFail = function (options) { options.fail({}, 0); };
+Session._reset();
+Store._resetForTest();
+Layout._reset();
+setFIT();
+Net.cancel();
+fetchHandler = offlineFail;
+fetchCalls.length = 0;
+const offHome = instantiatePage('entry/src/main/js/MainAbility/pages/index/index.js');
+offHome.onInit();
+offHome.onShow();
+equal('offline cold-start home loads persisted 8-city list', Session.get().cities.length, 8);
+equal('offline cold-start home restores persisted active city 成都', offHome.cityName, '成都');
+equal('offline cold-start home shows cached 成都 temperature from file', offHome.tempText, Weather.fmtTemp(expectedTemps['成都'], 'c'));
+equal('offline cold-start home shows all 7 cached day rows', offHome.rows.length, 7);
+equal('offline fresh file cache makes zero network requests', fetchCalls.length, 0);
+offHome.switchCity(1);
+equal('offline home switch to 杭州 reads its own cached file', offHome.cityName + '|' + offHome.tempText,
+  '杭州|' + Weather.fmtTemp(expectedTemps['杭州'], 'c'));
+equal('offline switch between cached cities still zero fetch', fetchCalls.length, 0);
+
+// 离线跨页进入详情（独立页面运行时，仅靠 storage 小键交接 + @system.file 城市缓存）
+offHome.onDayTap(2);
+equal('offline day tap writes tiny handoff key to storage', storageData.wx_detail_v1, '杭州|2');
+offHome.onHide();
+Session._reset();
+Store._resetForTest();
+Layout._reset();
+setFIT();
+fetchCalls.length = 0;
+const offDetail = instantiatePage('entry/src/main/js/MainAbility/pages/detail/detail.js');
+offDetail.onInit();
+offDetail.onShow();
+const hzDay2 = Weather.decodeCache(cityFiles[5]).data.days[2];
+equal('offline cross-page detail shows handoff city 杭州', offDetail.cityName, '杭州');
+test('offline cross-page detail renders 4+3 metrics and 8 hourly from file', offDetail.hasData === true &&
+  offDetail.metricRows.length === 4 && offDetail.extraRows.length === 3 && offDetail.hourRows.length === 8);
+equal('offline cross-page detail renders target day 2 range of 杭州', offDetail.rangeText,
+  '最高 ' + Weather.fmtTemp(hzDay2.tmax, 'c') + '  最低 ' + Weather.fmtTemp(hzDay2.tmin, 'c'));
+equal('offline cross-page detail from fresh file cache makes zero fetch', fetchCalls.length, 0);
+offDetail.onHide();
+
+// 圆屏首页/详情离线读缓存
+setROUND();
+Session._reset();
+Layout._reset();
+Store._resetForTest();
+fetchCalls.length = 0;
+const offHomeR = instantiatePage('entry/src/main/js/MainAbility/pages/index_r/index_r.js');
+offHomeR.onInit();
+offHomeR.onShow();
+equal('offline round home renders persisted 杭州 cache', offHomeR.cityName + '|' + offHomeR.tempText + '|' + offHomeR.rows.length,
+  '杭州|' + Weather.fmtTemp(expectedTemps['杭州'], 'c') + '|7');
+equal('offline round home zero fetch', fetchCalls.length, 0);
+offHomeR.onHide();
+
+// 缓存超过 15 分钟 + 断网：先渲染缓存，后台刷新失败后保留缓存并标注「缓存 HH:MM」
+setFIT();
+Store.saveActive('杭州');
+ageWeatherCache(20 * 60 * 1000, '杭州');
+Session._reset();
+Layout._reset();
+Store._resetForTest();
+fetchHandler = offlineFail;
+fetchCalls.length = 0;
+const offStaleHome = instantiatePage('entry/src/main/js/MainAbility/pages/index/index.js');
+offStaleHome.onInit();
+offStaleHome.onShow();
+equal('offline stale file cache attempted 1 background refresh', fetchCalls.length, 1);
+test('offline stale refresh failure keeps cached weather visible', offStaleHome.hasRows === true &&
+  offStaleHome.rows.length === 7 && offStaleHome.tempText === Weather.fmtTemp(expectedTemps['杭州'], 'c') &&
+  offStaleHome.statusText.indexOf('缓存 ') === 0);
+offStaleHome.onHide();
+
+// 城市页离线（含过期 sum.txt 摘要刷新失败）仍显示全部 8 城缓存温度
+const staleSum = Store.parseSummaries(fileData[Store.F_SUM]);
+Object.keys(staleSum).forEach(function (k) { staleSum[k].ts = nowSeedTs - 60 * 60 * 1000; });
+fileData[Store.F_SUM] = Store.encodeSummaries(staleSum);
+Session._reset();
+Layout._reset();
+Store._resetForTest();
+fetchHandler = offlineFail;
+fetchCalls.length = 0;
+const offCities = instantiatePage('entry/src/main/js/MainAbility/pages/cities/cities.js');
+offCities.onInit();
+offCities.onShow();
+equal('offline cities shows all 8 persisted cities', offCities.cityRows.length, 8);
+test('offline cities with stale summaries still shows all 8 cached temps after failed refresh',
+  offCities.cityRows.every(function (r) { return r.hasTemp === true && r.tempText !== '--°' && !!r.iconPath; }));
+test('offline cities attempted at most one merged batch refresh', fetchCalls.length <= 1);
+offCities.onHide();
+
+// 删城同步清理该城缓存文件（覆盖写空串，不依赖原生 delete）与 sum.txt 摘要
+let rmFileOk = false;
+Store.removeCityData('杭州', function (ok) { rmFileOk = ok; });
+equal('removeCityData completes ok in serial queue', rmFileOk, true);
+equal('removeCityData overwrites city file with empty string (no native delete)', fileData[Store.cityFileUri('杭州')], '');
+test('removeCityData removes city from sum.txt but keeps others',
+  Store.parseSummaries(fileData[Store.F_SUM])['杭州'] === undefined &&
+  !!Store.parseSummaries(fileData[Store.F_SUM])['成都']);
+let rmReload = 'unset';
+Store.loadCityWeather('杭州', function (d) { rmReload = d; });
+equal('removed city cache can no longer be loaded', rmReload, null);
+
+test('read length passed to native @system.file always <= 3600', readOptionLengths.length > 0 &&
+  readOptionLengths.every(function (n) { return n === 3600; }));
+test('all native @system.file write payloads stay within 3600B budget', writePayloadBytes.length > 0 &&
+  writePayloadBytes.every(function (n) { return n <= 3600; }));
+
+// 旧版 storage 短数据只读回退（不写回 storage、不回写大对象）
+clearStorage();
+storageData.wx_cities_v1 = '西安|陕西|xian|34.34|108.94';
+storageData.wx_wsum_v1 = '西安|5.5|/common/wx_sun.png|09:30|123';
+let legacyLoaded = null;
+Store.load(function (s) { legacyLoaded = s; });
+equal('legacy short storage cities fallback loads', legacyLoaded && legacyLoaded.cities.map(function (c) { return c.name; }).join(','), '西安');
+let legacySum = null;
+Store.loadSummaries(function (m) { legacySum = m; });
+equal('legacy short storage summary fallback loads', legacySum && legacySum['西安'] && legacySum['西安'].temp, 5.5);
+equal('legacy fallback never writes back to storage', storageAllWrites.length, 0);
+
+/* ============================ v1.0.3 新增：fsq 异步严格串行 / 合并 / 看门狗 / 预算边界 ============================ */
+function fsqWrP(uri, text) {
+  return new Promise(function (resolve) { fsq.wr(uri, text, resolve); });
+}
+function fsqRdP(uri) {
+  return new Promise(function (resolve) { fsq.rd(uri, resolve); });
+}
+function sleepP(ms) {
+  return new Promise(function (resolve) { setTimeout(resolve, ms); });
+}
+async function waitFsqIdle() {
+  for (let i = 0; i < 400; i += 1) {
+    const s = fsq.stats();
+    if (!s.busy && s.queued === 0 && s.inFlight === 0) return true;
+    await sleepP(15);
+  }
+  return false;
+}
+
+async function runExtraAsyncTests() {
+  fileControl.async = true;
+  fileControl.delay = 4;
+  clearPersisted();
+  fsq._reset();
+  fsq.setGap(8);
+
+  // 1) 预算精确边界：3600B（1200 个中文×3B）允许写入，3601B 直接拒绝且不触碰原生 writeText
+  const exact3600 = new Array(1201).join('天');
+  const bUri = fsq.DIR + '/boundary.txt';
+  const ok3600 = await fsqWrP(bUri, exact3600);
+  equal('fsq allows exact 3600B UTF-8 write', ok3600, true);
+  equal('fsq boundary file landed with exact 3600 bytes', u8len(fileData[bUri] || ''), 3600);
+  const back3600 = await fsqRdP(bUri);
+  equal('fsq readText length=3600 reads back full 3600B file', u8len(back3600), 3600);
+  const wCountBeforeOversize = fileCounters.write;
+  let overCalled = 0;
+  const ok3601 = await new Promise(function (resolve) {
+    fsq.wr(bUri, exact3600 + 'a', function (ok) { overCalled += 1; resolve(ok); });
+  });
+  equal('fsq rejects 3601B write with false', ok3601, false);
+  equal('fsq oversize rejection does not call native writeText', fileCounters.write, wCountBeforeOversize);
+  equal('fsq oversize rejection still calls business callback exactly once', overCalled, 1);
+  equal('fsq oversize rejection leaves existing file content intact', u8len(fileData[bUri] || ''), 3600);
+  await waitFsqIdle();
+
+  // 2) 混合并发读写 + 业务回调内立即再读写（重入）：原生调用零并发、严格 S/E 交替
+  const mergeUri = fsq.DIR + '/merge.txt';
+  fileData[fsq.DIR + '/seed.txt'] = 'seed-content';
+  fileData[fsq.DIR + '/seed2.txt'] = 'seed-two';
+  fsq._reset();
+  fileCounters.write = 0;
+  nativeTimeline = [];
+  mockNativeActive = 0;
+  mockNativeMaxConcurrent = 0;
+  let coalesceCbs = 0;
+  const coalesceAllTrue = [];
+  // 先排一个耗时读占住队列首项
+  const blockerRead = fsqRdP(fsq.DIR + '/seed.txt');
+  // 同步连发同 URI 三次写（此刻 busy=true，全部在 q 中排队）
+  const cw1 = new Promise(function (r) { fsq.wr(mergeUri, 'coalesce-1', function (ok) { coalesceCbs += 1; coalesceAllTrue.push(ok); r(ok); }); });
+  const cw2 = new Promise(function (r) { fsq.wr(mergeUri, 'coalesce-2', function (ok) { coalesceCbs += 1; coalesceAllTrue.push(ok); r(ok); }); });
+  const cw3 = new Promise(function (r) { fsq.wr(mergeUri, 'coalesce-3', function (ok) { coalesceCbs += 1; coalesceAllTrue.push(ok); r(ok); }); });
+  // 同时并发丢入多组互不相同的读写，且在业务回调里立刻继续读写制造嵌套
+  const otherOps = [];
+  for (let i = 0; i < 6; i += 1) {
+    otherOps.push(fsqWrP(fsq.DIR + '/p' + i + '.txt', 'val-' + i));
+    otherOps.push(fsqRdP(i % 2 === 0 ? (fsq.DIR + '/seed2.txt') : (fsq.DIR + '/missing-' + i + '.txt')));
+  }
+  let nestedBusySeen = null;
+  let nestedInFlightSeen = null;
+  const nestedDone = new Promise(function (resolve) {
+    let left = 2;
+    function oneDone() { left -= 1; if (left === 0) resolve(); }
+    otherOps.push(new Promise(function (r) {
+      fsq.wr(fsq.DIR + '/reenter-src.txt', 'src-v1', function (ok) {
+        if (nestedBusySeen === null) {
+          nestedBusySeen = fsq.stats().busy;
+          nestedInFlightSeen = fsq.stats().inFlight;
+          fsq.wr(fsq.DIR + '/reenter-dst.txt', 'from-business-cb', function (ok2) { oneDone(); r(ok2); });
+          fsq.rd(fsq.DIR + '/reenter-src.txt', function (txt) { oneDone(); r(txt); });
+        } else {
+          oneDone();
+          r(ok);
+        }
+      });
+    }));
+  });
+
+  await Promise.all([blockerRead, cw1, cw2, cw3].concat(otherOps, [nestedDone]));
+  await waitFsqIdle();
+
+  test('fsq async mixed burst never exceeds 1 native I/O in flight (mock max=' + mockNativeMaxConcurrent + ')',
+    mockNativeMaxConcurrent === 1);
+  test('fsq.stats maxInFlight is 1 under concurrent load', fsq.stats().maxInFlight === 1);
+  test('fsq business callbacks run before queue release (busy=true, inFlight=0)',
+    nestedBusySeen === true && nestedInFlightSeen === 0);
+  test('fsq nested business callbacks completed without deadlock', nestedBusySeen === true &&
+    fileData[fsq.DIR + '/reenter-dst.txt'] === 'from-business-cb');
+  test('fsq pending writes to same URI coalesce into 1 native writeText',
+    coalesceCbs === 3 && coalesceAllTrue.length === 3 && coalesceAllTrue.every(Boolean) &&
+    fileData[mergeUri] === 'coalesce-3' &&
+    nativeTimeline.filter(function (s) { return s === 'S:write:' + mergeUri; }).length === 1);
+  let alternationOk = nativeTimeline.length > 20 && nativeTimeline.length % 2 === 0;
+  if (alternationOk) {
+    for (let k = 0; k < nativeTimeline.length; k += 2) {
+      const a = nativeTimeline[k], b = nativeTimeline[k + 1];
+      if (a.indexOf('S:') !== 0 || b !== 'E:' + a.substring(2)) {
+        alternationOk = false;
+        break;
+      }
+    }
+  }
+  test('fsq native timeline strictly alternates S(op,uri)->E(op,uri) with zero callback-stack overlap', alternationOk);
+
+  // 3) 目录已存在 mkdir fail 仍继续写；写失败后 dirOk 复位下次先重建目录
+  await waitFsqIdle();
+  fsq._reset(); // dirOk=false，而 fileDirs[DIR] 已为 true -> mock mkdir 走 fail 分支
+  nativeTimeline = [];
+  const okMkdirFail = await fsqWrP(fsq.DIR + '/after-mkdir-fail.txt', 'hello-dir');
+  equal('write succeeds even when native mkdir fails because dir exists', okMkdirFail, true);
+  equal('after-mkdir-fail file content correct', fileData[fsq.DIR + '/after-mkdir-fail.txt'], 'hello-dir');
+  await waitFsqIdle();
+
+  const mkdirBeforeFail = fileCounters.mkdir;
+  fileControl.failNextWrite = true;
+  const okFailWrite = await fsqWrP(fsq.DIR + '/will-fail.txt', 'bad');
+  equal('failed native writeText reports false to business callback', okFailWrite, false);
+  const okAfterFail = await fsqWrP(fsq.DIR + '/will-fail.txt', 'recovered');
+  equal('write retry after failure succeeds and re-mkdirs directory', okAfterFail === true &&
+    fileData[fsq.DIR + '/will-fail.txt'] === 'recovered' && fileCounters.mkdir > mkdirBeforeFail, true);
+  await waitFsqIdle();
+
+  // 4) 看门狗兜底：原生 readText 回调丢失时 1500ms 后放行队列且不永久卡死、回调只触发一次
+  fsq._reset();
+  nativeTimeline = [];
+  mockNativeActive = 0;
+  fileControl.dropNextRead = true;
+  let wdReadCalls = 0;
+  const wdReadP = new Promise(function (r) {
+    fsq.rd(fsq.DIR + '/seed.txt', function (t) { wdReadCalls += 1; r(t); });
+  });
+  const wdWriteP = fsqWrP(fsq.DIR + '/after-watchdog.txt', 'after-timeout');
+  const wdResults = await Promise.all([wdReadP, wdWriteP]);
+  test('watchdog releases stuck read with empty string after 1500ms', wdResults[0] === '');
+  test('watchdog read business callback fired exactly once', wdReadCalls === 1);
+  test('queue continues writes after watchdog timeout (no deadlock)', wdResults[1] === true &&
+    fileData[fsq.DIR + '/after-watchdog.txt'] === 'after-timeout');
+  await sleepP(40); // 等 mock 清理模拟挂起操作计数的小定时器结束
+  await waitFsqIdle();
+
+  // 恢复同步 mock 默认配置，避免影响后续清理/退出
+  fileControl.async = false;
+  fileControl.delay = 2;
+  fileControl.failNextWrite = false;
+  fileControl.dropNextRead = false;
+  fsq.setGap(16);
+  fsq._reset();
+  clearStorage();
+}
+
+function finish() {
+  console.log('');
+  console.log('max page source size: ' + maxPageSource + ' B');
+  console.log('');
+  if (failed) {
+    console.error('FAILED ' + failed + ' / ' + (passed + failed));
+    process.exit(1);
+  } else {
+    console.log('ALL PASSED ' + passed + ' / ' + (passed + failed));
+    process.exit(0);
+  }
+}
+
+runExtraAsyncTests().then(finish, function (err) {
+  console.error('UNCAUGHT async smoke error: ' + (err && err.stack ? err.stack : err));
+  failed += 1;
+  finish();
+});

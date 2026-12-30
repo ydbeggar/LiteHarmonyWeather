@@ -2,36 +2,46 @@
 .stage { width: 408px; height: 480px; }
 .view { width: 408px; height: 480px; background-color: #000000; }
 
-/* 导航 */
-.nav-hot { background-color: transparent; left: 21px; top: 15px; width: 84px; height: 84px; }
-.nav-disc { background-color: rgba(255, 255, 255, 0.095); left: 7px; top: 7px; width: 70px; height: 70px; border-radius: 35px; }
+.detail-swiper { position: absolute; left: 0px; top: 0px; width: 408px; height: 480px; }
+.detail-page { position: relative; width: 408px; height: 480px; background-color: #000000; }
+
+/* 导航（置于 swiper 之后） */
+.nav-hot { position: absolute; background-color: transparent; left: 21px; top: 15px; width: 84px; height: 84px; }
+.nav-disc { background-color: #1C1C1E; left: 7px; top: 7px; width: 70px; height: 70px; border-radius: 35px; }
 .nav-icon { left: 15px; top: 15px; width: 40px; height: 40px; }
-.nav-title { color: #FFFFFF; left: 94px; top: 36px; width: 220px; height: 44px; font-size: 34px; line-height: 44px; text-align: center; }
-.nav-city { color: #8C8C8C; left: 286px; top: 42px; width: 94px; height: 32px; font-size: 22px; line-height: 32px; text-align: right; }
+.nav-title { position: absolute; color: #FFFFFF; left: 104px; top: 26px; width: 200px; height: 44px; font-size: 32px; line-height: 44px; text-align: center; }
 
-.detail-swiper { left: 0px; top: 0px; width: 408px; height: 480px; }
-.detail-page { width: 408px; height: 480px; background-color: #000000; }
+/* 第 1 页：概况 hero（≥24px） */
+.hero-icon { position: absolute; left: 28px; top: 122px; width: 92px; height: 92px; }
+.hero-cond { position: absolute; color: #FFFFFF; left: 134px; top: 120px; width: 246px; height: 46px; font-size: 38px; line-height: 46px; }
+.hero-range { position: absolute; color: #FFFFFF; left: 134px; top: 168px; width: 246px; height: 36px; font-size: 28px; line-height: 36px; }
+.hero-pop { position: absolute; color: #BFBFBF; left: 134px; top: 206px; width: 246px; height: 32px; font-size: 24px; line-height: 32px; }
 
-/* 第 1 页：概况 */
-.hero-icon { left: 28px; top: 82px; width: 96px; height: 96px; }
-.hero-cond { color: #FFFFFF; left: 144px; top: 84px; width: 238px; height: 42px; font-size: 34px; line-height: 42px; }
-.hero-range { color: #FFFFFF; left: 144px; top: 128px; width: 240px; height: 36px; font-size: 26px; line-height: 36px; }
-.hero-pop { color: #B3B3B8; left: 144px; top: 166px; width: 220px; height: 28px; font-size: 22px; line-height: 28px; }
+/* 指标行（概况 4 行 top 244 步长 42；详情 3 行 top 136 步长 60） */
+.metric-row { position: absolute; left: 28px; width: 328px; height: 38px; background-color: transparent; }
+.metric-label { color: #BFBFBF; left: 0px; top: 2px; width: 116px; height: 34px; font-size: 26px; line-height: 34px; }
+.metric-value { color: #FFFFFF; left: 116px; top: 2px; width: 212px; height: 34px; font-size: 28px; line-height: 34px; text-align: right; }
 
-.metric-row { left: 28px; width: 360px; height: 34px; background-color: transparent; }
-.metric-label { color: #8C8C8C; left: 0px; top: 2px; width: 130px; height: 30px; font-size: 22px; line-height: 30px; text-align: left; }
-.metric-value { color: #FFFFFF; left: 112px; top: 2px; width: 230px; height: 30px; font-size: 24px; line-height: 30px; text-align: right; }
+/* 第 2 页：日出日落卡片 */
+.sun-card { position: absolute; left: 28px; top: 324px; width: 352px; height: 88px; border-radius: 24px; background-color: #1C1C1E; }
+.sunrise-label { color: #BFBFBF; left: 32px; top: 10px; width: 104px; height: 28px; font-size: 24px; line-height: 28px; text-align: center; }
+.sunrise-text { color: #FFFFFF; left: 32px; top: 40px; width: 104px; height: 40px; font-size: 32px; line-height: 40px; text-align: center; }
+.sunset-label { color: #BFBFBF; left: 216px; top: 10px; width: 104px; height: 28px; font-size: 24px; line-height: 28px; text-align: center; }
+.sunset-text { color: #FFFFFF; left: 216px; top: 40px; width: 104px; height: 40px; font-size: 32px; line-height: 40px; text-align: center; }
 
-/* 第 2 页：逐时 */
-.hour-head { color: #B3B3B8; left: 30px; top: 104px; width: 300px; height: 26px; font-size: 22px; line-height: 26px; }
-.hour-row { left: 28px; width: 340px; height: 34px; background-color: transparent; }
-.hour-time { color: #B3B3B8; left: 2px; top: 5px; width: 58px; height: 28px; font-size: 22px; line-height: 28px; }
-.hour-icon { left: 68px; top: 2px; width: 32px; height: 32px; }
-.hour-cond { color: #FFFFFF; left: 108px; top: 5px; width: 104px; height: 28px; font-size: 22px; line-height: 28px; }
-.hour-pop { color: #3CD3FE; left: 212px; top: 5px; width: 52px; height: 28px; font-size: 22px; line-height: 28px; text-align: right; }
-.hour-temp { color: #FFFFFF; left: 270px; top: 3px; width: 74px; height: 32px; font-size: 26px; line-height: 32px; text-align: right; }
-.sun-text { color: #B3B3B8; left: 28px; top: 412px; width: 352px; height: 30px; font-size: 22px; line-height: 30px; text-align: center; }
+/* 第 3 页：逐时 2×4 卡片（168×68，col x=28/212，row top=120/194/268/342） */
+.hour-row { position: absolute; width: 168px; height: 68px; background-color: #1C1C1E; border-radius: 20px; }
+.hour-time { color: #BFBFBF; left: 14px; top: 4px; width: 92px; height: 28px; font-size: 24px; line-height: 28px; }
+.hour-temp { color: #FFFFFF; left: 14px; top: 33px; width: 96px; height: 32px; font-size: 28px; line-height: 32px; }
+.hour-icon { left: 114px; top: 14px; width: 40px; height: 40px; }
 
-/* 翻页点 */
-.dot1 { left: 191px; top: 450px; width: 8px; height: 8px; border-radius: 4px; }
-.dot2 { left: 217px; top: 450px; width: 8px; height: 8px; border-radius: 4px; }
+/* 无数据 / 加载 / 失败重试 */
+.d-state { position: absolute; left: 28px; top: 132px; width: 352px; height: 280px; }
+.d-title { color: #FFFFFF; left: 0px; top: 12px; width: 352px; height: 40px; font-size: 32px; line-height: 40px; text-align: center; }
+.d-sub { color: #BFBFBF; left: 0px; top: 62px; width: 352px; height: 34px; font-size: 24px; line-height: 34px; text-align: center; }
+.d-retry { background-color: #0091FF; left: 0px; top: 126px; width: 352px; height: 96px; border-radius: 48px; }
+.d-retry-text { color: #FFFFFF; left: 0px; top: 27px; width: 352px; height: 42px; font-size: 32px; line-height: 42px; text-align: center; }
+
+.dot1 { position: absolute; top: 442px; height: 8px; border-radius: 4px; }
+.dot2 { position: absolute; top: 442px; height: 8px; border-radius: 4px; }
+.dot3 { position: absolute; top: 442px; height: 8px; border-radius: 4px; }
